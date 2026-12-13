@@ -632,6 +632,9 @@
     const closingExpanded = closing?.classList.contains('expanded');
     const photoRect = closingExpanded ? closing.querySelector('.photo').getBoundingClientRect() : null;
     const detailTop = closing?.querySelector('.dish-detail')?.getBoundingClientRect().top;
+    const texts = closingExpanded
+      ? [...closing.querySelectorAll('.dish-row > .dish-name, .dish-row > .price, .dish-row > .dish-desc')].map((el) => [el, el.getBoundingClientRect()])
+      : [];
 
     // Lay out the end state, measure it, then go back to the start and animate in between.
     if (closing) {
@@ -663,6 +666,14 @@
       return;
     }
 
+    // Back to the start heights before the closing dish is measured below: with the opening
+    // one at its end height, a dish below it would be measured that much lower.
+    for (const d of dishes) {
+      // Clip only at the top and bottom: the large photo reaches past the dish's sides to
+      // the card's edges, and cutting those off would make it jump wider at the end.
+      d.style.clipPath = 'inset(0 -20px)';
+      d.style.height = `${startHeight.get(d)}px`;
+    }
     let fades = [];
     let ghost = null;
     if (closing) {
@@ -677,12 +688,13 @@
         return part.animate([{ opacity: 1, transform: stay }, { opacity: 0, transform: stay }], { duration: DURATION * 0.6, fill: 'forwards' });
       });
       if (photoRect) ghost = shrinkPhoto(closing, photoRect);
-    }
-    for (const d of dishes) {
-      // Clip only at the top and bottom: the large photo reaches past the dish's sides to
-      // the card's edges, and cutting those off would make it jump wider at the end.
-      d.style.clipPath = 'inset(0 -20px)';
-      d.style.height = `${startHeight.get(d)}px`;
+      // Its name, price and description glide from below the large photo to beside the
+      // thumbnail as the photo shrinks, rather than being there at once.
+      for (const [el, from] of texts) {
+        const to = el.getBoundingClientRect();
+        el.animate([{ transform: `translate(${from.left - to.left}px, ${from.top - to.top}px)` }, { transform: 'none' }],
+          { duration: DURATION, easing: 'cubic-bezier(0.65, 0, 0.35, 1)' });
+      }
     }
     if (opening && photoReady) growPhoto(opening, thumbRect);
 

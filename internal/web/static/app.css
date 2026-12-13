@@ -298,11 +298,12 @@ html[data-open-all] .canteen-head {
 .dishes { list-style: none; }
 .dish { border-top: 1px solid var(--line); }
 .dish:first-child, .dish.first-shown { border-top: 0; }
-/* An opened dish has no divider above it: its large photo or details set it apart. The divider
-   fades out as the dish opens and back in as it closes, as long as the dish takes for that (see
-   DURATION in app.js); a closing dish counts as closed from the start. */
+/* An opened dish showing its large photo has no divider above it: the photo sets it apart. One
+   without a photo keeps it. The divider fades out as the photo grows and back in as it shrinks,
+   as long as the dish takes for that (see DURATION in app.js); a closing dish has no large
+   photo from the start (see toggleDish). */
 .dish { transition: border-top-color 0.32s ease-in-out; }
-.dish:has(> details[open]:not(.closing)) { border-top-color: transparent; }
+.dish:has(> details.expanded) { border-top-color: transparent; }
 /* An opened dish's photo reaches past the text by --bleed: on phones exactly to the screen's
    edges (the page's side margin), on wide screens a little into the margin and the gap between
    the columns. Any more would let the page move sideways. */

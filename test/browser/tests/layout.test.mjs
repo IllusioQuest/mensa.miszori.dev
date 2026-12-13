@@ -100,6 +100,83 @@ inEachBrowser((t) => {
     }
   });
 
+  // Opening a dish while one below it is open: the one below starts closing where it is, its
+  // large photo, name and details where they were, and only then moves down as the upper one
+  // grows.
+  test('opening a dish above the open one, the open one starts closing where it is', async () => {
+    const s = await openSite(t);
+    try {
+      await s.page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.dish-row.has-photo')].filter((r) => r.offsetParent);
+        [window.upper, window.lower] = rows;
+        window.lower.click();
+      });
+      await s.page.waitForFunction(() => window.lower.parentElement.matches('[open].expanded') && !window.lower.parentElement.getAttribute('style'));
+      const moved = await s.page.evaluate(() => new Promise((resolve) => {
+        // Where the lower dish's large photo and details are on the page, before the tap and in
+        // the first frame of its closing.
+        const lower = window.lower.parentElement;
+        const at = (el) => el.getBoundingClientRect().top + scrollY;
+        const photo = at(lower.querySelector('.photo'));
+        const detail = at(lower.querySelector('.dish-detail'));
+        const name = at(lower.querySelector('.dish-name'));
+        const sample = () => {
+          if (!lower.classList.contains('closing')) {
+            requestAnimationFrame(sample);
+            return;
+          }
+          const copy = lower.querySelector('img:not([class])'); // the large photo, shrinking
+          resolve({
+            photo: Math.abs(at(copy) - photo),
+            detail: Math.abs(at(lower.querySelector('.dish-detail')) - detail),
+            name: Math.abs(at(lower.querySelector('.dish-name')) - name),
+          });
+        };
+        window.upper.click();
+        requestAnimationFrame(sample);
+      }));
+      assert.ok(moved.photo < 2 && moved.detail < 2 && moved.name < 2, `moved at the start: ${JSON.stringify(moved)}`);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('an opened dish loses the divider above it only when it shows its large photo', async () => {
+    const s = await openSite(t);
+    try {
+      // Two dishes shown with a photo (not the first, which never has a divider); the second
+      // without it, as when its photo failed (see dropPhoto in app.js). Not every meal has a
+      // dish without a photo on the test site.
+      await s.page.evaluate(() => {
+        const rows = [...document.querySelectorAll('.dish-row.has-photo')]
+          .filter((r) => r.offsetParent && !r.closest('.dish').matches(':first-child, .first-shown'));
+        [window.withPhoto, window.withoutPhoto] = rows;
+        window.withoutPhoto.classList.remove('has-photo');
+        for (const img of window.withoutPhoto.querySelectorAll('.thumb, .photo')) img.remove();
+      });
+      // The divider above an opened dish, once it opened (with its large photo, if it has one)
+      // and the divider faded.
+      const divider = async (withPhoto) => {
+        await s.page.evaluate((withPhoto) => (withPhoto ? window.withPhoto : window.withoutPhoto).click(), withPhoto);
+        await s.page.waitForFunction((withPhoto) => {
+          const details = (withPhoto ? window.withPhoto : window.withoutPhoto).parentElement;
+          return details.open && details.classList.contains('expanded') === withPhoto && !details.getAttribute('style');
+        }, withPhoto, { timeout: 5000 });
+        await new Promise((resolve) => setTimeout(resolve, 500)); // the divider fades
+        const color = await s.page.evaluate((withPhoto) => getComputedStyle((withPhoto ? window.withPhoto : window.withoutPhoto).closest('.dish')).borderTopColor, withPhoto);
+        await s.page.evaluate((withPhoto) => (withPhoto ? window.withPhoto : window.withoutPhoto).click(), withPhoto); // closed again
+        await s.page.waitForFunction(() => !document.querySelector('.dish details[open]'), null, { timeout: 5000 });
+        return color;
+      };
+      assert.notEqual(await divider(false), 'rgba(0, 0, 0, 0)', 'a dish without a photo lost its divider');
+      assert.equal(await divider(true), 'rgba(0, 0, 0, 0)', 'a dish with its large photo kept its divider');
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
   // The row of a closing dish: shown all along, as the dish shrinks back into it. Its details
   // stay where they were as the dish shrinks over them.
   test('a closing dish shows its row all along, its details stay, and it leaves nothing behind', async () => {
