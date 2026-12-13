@@ -161,6 +161,7 @@ type pageData struct {
 
 	Date      string // the day shown, YYYY-MM-DD
 	Hash      string // changes whenever what the page shows changes; see pageHash
+	Menus     string // changes when the menus change, but not with a deploy; see menusHash
 	IsToday   bool
 	Notice    template.HTML // e.g. "No menus for Saturday 24 October. Showing Monday 26 October."
 	Calendar  calendar      // the day picker's weeks; no weeks when there are no menus
@@ -321,6 +322,7 @@ func (s *Server) buildPage(lang, requested, meal string, now time.Time) pageData
 
 	js, _ := json.Marshal(texts)
 	p.JSTexts = string(js)
+	p.Menus = menusHash(p)
 	p.Hash = pageHash(p)
 	return p
 }
@@ -339,14 +341,25 @@ func (s *Server) offered(today string) []string {
 	return dates
 }
 
-// pageHash is a short hash of what a day's page shows that can change: its menus (a photo
-// that arrives later included), the notice, the days in the picker, and the program that
-// renders them (its templates, texts, CSS and JavaScript). Not the footer's time of the last
-// refresh, or the meal shown first, which depends on the time of day. sw.js compares it with
-// the hashes /api/days lists, to know whether its saved copy of a page is current.
+// pageHash is a short hash of what a day's page shows that can change: its menus (see
+// menusHash) and the program that renders them (its templates, texts, CSS and JavaScript).
+// sw.js compares it with the hashes /api/days lists, to know whether its saved copy of a page
+// is current.
 func pageHash(p pageData) string {
 	sum := sha256.New()
-	_ = json.NewEncoder(sum).Encode([]any{programVersion(), p.Date, p.Notice, p.Calendar, p.Canteens})
+	_ = json.NewEncoder(sum).Encode([]any{programVersion(), p.Menus})
+	return hex.EncodeToString(sum.Sum(nil)[:6])
+}
+
+// menusHash is a short hash of the menus a day's page shows (a photo that arrives later
+// included), its notice and the days in the picker. Not the footer's time of the last refresh,
+// or the meal shown first, which depends on the time of day, and not the program: a deploy
+// leaves it as it is. Opening the site, sw.js compares it between the saved copy shown and a
+// newer one, to tell new menus, which show at once, from a deploy, which waits for the next
+// start (see menusChanged in sw.js).
+func menusHash(p pageData) string {
+	sum := sha256.New()
+	_ = json.NewEncoder(sum).Encode([]any{p.Date, p.Notice, p.Calendar, p.Canteens})
 	return hex.EncodeToString(sum.Sum(nil)[:6])
 }
 

@@ -1650,7 +1650,9 @@
   //   - the notice goes (if shown) and every day is back,
   //   - if the menus changed: the new ones replace them in place, the way another day would
   //     (sw.js saved them meanwhile), unless the visitor already started using the page; then
-  //     a notice offers them instead, so nothing jumps while reading.
+  //     a notice offers them instead, so nothing jumps while reading,
+  //   - if only the site changed (a deploy), the page stays as it is: loading it again would
+  //     flash just as it opened. sw.js saved the new version, which opens on the next start.
   // Without an answer it asks again as soon as the connection is back (see the connection). A
   // saved day switched to in place is checked by sw.js before it comes (see checkedPage), so it
   // isn't marked.
@@ -1678,6 +1680,7 @@
       if (!answer?.online || answered) return;
       answered = true;
       recheck = null;
+      if (answer.version) savedVersion = answer.version;
       clearTimeout(showSoon);
       setConnection('online');
       offlineNotice.hidden = true;
@@ -1782,11 +1785,14 @@
     offlineNotice.after(el);
   }
 
+  // The version of the static files that is current, for sw.js to save every day with (see
+  // save there): this page's, unless sw.js saved a newer one since the page opened (a deploy,
+  // see checkSaved).
+  let savedVersion = versionOf(document);
   function saveDays() {
     const today = zurichDate();
     const days = dayLinks.map(dayOf).filter((day) => day >= today);
-    const version = new URL(document.querySelector('script[src*="/static/app.js"]').src).searchParams.get('v');
-    navigator.serviceWorker.ready.then((registration) => registration.active?.postMessage({ save: days, version }));
+    navigator.serviceWorker.ready.then((registration) => registration.active?.postMessage({ save: days, version: savedVersion }));
   }
 
   // ---------- the connection ----------

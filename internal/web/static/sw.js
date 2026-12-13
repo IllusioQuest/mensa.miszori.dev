@@ -189,8 +189,8 @@ self.addEventListener('message', (e) => {
 });
 
 // save saves the pages of days, then their photos, each from the first day to the last. version
-// is that of the static files of the page asking, which is current: it came from the server or
-// was just checked against it.
+// is that of the static files the page asking knows to be current: its own, or a newer one
+// refreshPage saved since it opened (see savedVersion in app.js).
 async function save(days, version) {
   if (isOffline()) return;
   const pages = await caches.open(PAGES);
@@ -245,7 +245,8 @@ async function storePage(pages, day, response, saved = Date.now()) {
 // refreshPage checks a day's page for app.js, which is showing the saved copy. When the
 // server's hash is the saved copy's, it is current; otherwise the page is fetched again and
 // saved. It answers {online: false} when the server can't be reached, else whether the menus
-// (or the days, or the version of the CSS and JavaScript) differ from the copy shown.
+// differ from the copy shown (see menusChanged) and, for a newer copy, the version of the
+// static files it uses.
 async function refreshPage(day) {
   try {
     const pages = await caches.open(PAGES);
@@ -260,20 +261,30 @@ async function refreshPage(day) {
     const html = await storePage(pages, day, response);
     if (!html) return { online: true, changed: false }; // not saved: the copy shown stays
     saving = saving.then(pruneStatic).catch(() => {});
-    return { online: true, changed: !shown || content(await shown.text()) !== content(html) };
+    return { online: true, changed: !shown || menusChanged(await shown.text(), html), version: versionOf(html) };
   } catch {
     return { online: false };
   }
 }
 
-// content is the part of a page that matters for comparing two copies: the menus, the list of
-// days and the version of the static files. Not the footer, whose time changes with every
-// refresh of the server, or the meal shown first, which depends on the time of day.
+// menusChanged says whether a newer copy of a page shows other menus than the copy shown: a
+// changed dish, a photo that came later, other days in the picker (see menusHash in
+// server.go). A newer version of the site alone (a deploy) doesn't count: app.js would have to
+// load the page again, just as it opened. The copy shown stays, and the newer one, saved now,
+// opens on the next start. Copies saved before pages had data-menus are compared by content.
+const menusOf = (html) => html.match(/<body[^>]*?\sdata-menus="([0-9a-f]+)"/)?.[1];
+function menusChanged(shown, html) {
+  if (menusOf(shown) && menusOf(html)) return menusOf(shown) !== menusOf(html);
+  return content(shown) !== content(html);
+}
+
+// content is the part of a page that matters for comparing two copies: the menus and the list
+// of days. Not the footer, whose time changes with every refresh of the server, or the meal
+// shown first, which depends on the time of day.
 function content(html) {
   return [
     html.slice(html.indexOf('<main'), html.indexOf('</main>')),
     html.match(/<nav class="day-list"[\s\S]*?<\/nav>/)?.[0],
-    html.match(/\/static\/app\.js\?v=[0-9a-f]+/)?.[0],
   ].join('\n');
 }
 

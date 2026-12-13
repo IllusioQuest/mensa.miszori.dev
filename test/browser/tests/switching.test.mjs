@@ -109,6 +109,41 @@ inEachBrowser((t) => {
     }
   });
 
+  test('after a deploy, opening the site keeps the saved copy, and the next start opens the new version', async () => {
+    const s = await openSite(t);
+    try {
+      await t.site.mode('deployed=1');
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`); // the saved copy, checked after
+      await s.page.evaluate(() => { window.samePage = true; });
+      const versionShown = (page) => page.evaluate(() => new URL(document.querySelector('script[src*="/static/app.js"]').src).searchParams.get('v'));
+      const old = await versionShown(s.page);
+      // Every day is saved again, with the new version.
+      await waitFor(s.page, async ({ days, old }) => {
+        const pages = await caches.open('mp-pages');
+        for (const day of days) {
+          const html = await (await pages.match(new URL(`/?day=${day}`, location.href).href))?.text();
+          if (!html || html.includes(`app.js?v=${old}"`)) return false;
+        }
+        return true;
+      }, { days: s.days, old }, { timeout: 20000, polling: 200 });
+      await new Promise((resolve) => setTimeout(resolve, 1000)); // time to load the page again, or a day twice
+      assert.equal(await s.page.evaluate(() => window.samePage), true, 'the page was loaded again');
+      assert.equal(await versionShown(s.page), old);
+      const fetched = (await t.site.log()).filter((entry) => entry.startsWith('/?day='));
+      for (const day of s.days) {
+        assert.equal(fetched.filter((entry) => new URLSearchParams(entry.slice(2)).get('day') === day).length, 1, `${day}, downloaded: ${fetched.join(', ')}`);
+      }
+
+      const page = await s.reopen();
+      await page.goto(`${t.site.url}/?day=${s.days[0]}`);
+      assert.notEqual(await versionShown(page), old, 'the next start shows the old version');
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await t.site.mode();
+      await s.close();
+    }
+  });
+
   // iPhones in flight mode don't fail requests, they keep them waiting. Going offline while the
   // offline worker still saves the large photos must not keep the saved pages from working.
   test('going offline while photos are still being saved, the saved site still works', async () => {

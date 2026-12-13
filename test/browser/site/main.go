@@ -19,12 +19,16 @@
 //	                                     requests wait instead of failing. Photos already on
 //	                                     their way come only in part.
 //	POST /__test/mode?photodelay=ms      answers the large photos after that long
+//	POST /__test/mode?deployed=1         as after a deploy: the pages link another version of
+//	                                     the static files, and their hashes change, those in
+//	                                     /api/days too (their menus' hashes stay)
 //	POST /__test/mode                    back to normal
 //	GET  /__test/log                     the page and /api/days requests since the last call
 //	                                     (pages fetched by app.js are marked " (app)")
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -154,6 +158,7 @@ type controls struct {
 	delay      time.Duration
 	photoDelay time.Duration
 	down, hang bool
+	deployed   bool
 	hangSince  time.Time
 	log        []string
 }
@@ -172,7 +177,7 @@ func (c *controls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if q.Has("hang") && !c.hang {
 			c.hangSince = time.Now()
 		}
-		c.down, c.hang = q.Has("down"), q.Has("hang")
+		c.down, c.hang, c.deployed = q.Has("down"), q.Has("hang"), q.Has("deployed")
 		c.mu.Unlock()
 		return
 	case "/__test/log":
@@ -210,7 +215,7 @@ func (c *controls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		time.Sleep(photoDelay)
 	}
 	c.mu.Lock()
-	hang, under := c.hang, started.Before(c.hangSince)
+	hang, under, deployed := c.hang, started.Before(c.hangSince), c.deployed
 	c.mu.Unlock()
 	if hang {
 		// A photo already on its way starts to come, then stops; anything else gets no answer.
@@ -228,7 +233,17 @@ func (c *controls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(r.URL.Path, "/photos/"):
 		w = &noStore{ResponseWriter: w}
 	case r.URL.Path == "/":
-		withoutAnalytics(w, r, c.site)
+		rewrite(w, r, c.site, func(body []byte) []byte {
+			body = withoutAnalytics(body)
+			if deployed {
+				body = staticVersion.ReplaceAll(body, []byte("${1}0"))
+				body = pageHash.ReplaceAll(body, []byte("${1}0"))
+			}
+			return body
+		})
+		return
+	case r.URL.Path == "/api/days" && deployed:
+		rewrite(w, r, c.site, func(body []byte) []byte { return dayHash.ReplaceAll(body, []byte("${1}0")) })
 		return
 	}
 	c.site.ServeHTTP(w, r)
@@ -237,15 +252,30 @@ func (c *controls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // analytics is Cloudflare's analytics script in a page (see templates/page.html).
 var analytics = regexp.MustCompile(`<script[^>]*static\.cloudflareinsights\.com[^>]*></script>`)
 
-// withoutAnalytics serves a page without Cloudflare's analytics script.
-func withoutAnalytics(w http.ResponseWriter, r *http.Request, site http.Handler) {
+// withoutAnalytics leaves Cloudflare's analytics script out of a page.
+func withoutAnalytics(page []byte) []byte {
+	if !analytics.Match(page) && bytes.Contains(page, []byte("<html")) {
+		log.Fatal("no analytics script in the page: update the analytics pattern")
+	}
+	return analytics.ReplaceAll(page, nil)
+}
+
+// After a deploy (see the top of this file), the version in the links to static files, the
+// page's hash and those in /api/days get a 0 added: different, and still hexadecimal.
+var (
+	staticVersion = regexp.MustCompile(`(/static/[^"?]+\?v=[0-9a-f]+)`)
+	pageHash      = regexp.MustCompile(`(data-hash="[0-9a-f]+)`)
+	dayHash       = regexp.MustCompile(`("\d{4}-\d{2}-\d{2}": *"[0-9a-f]+)`)
+)
+
+// rewrite serves what the site answers, with its body changed by change.
+func rewrite(w http.ResponseWriter, r *http.Request, site http.Handler, change func([]byte) []byte) {
 	page := httptest.NewRecorder()
 	site.ServeHTTP(page, r)
 	body := page.Body.Bytes()
-	if !analytics.Match(body) && page.Code == http.StatusOK && strings.HasPrefix(page.Header().Get("Content-Type"), "text/html") {
-		log.Fatal("no analytics script in the page: update the analytics pattern")
+	if page.Code == http.StatusOK {
+		body = change(body)
 	}
-	body = analytics.ReplaceAll(body, nil)
 	for name, values := range page.Header() {
 		w.Header()[name] = values
 	}
