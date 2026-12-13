@@ -601,22 +601,39 @@
     window.addEventListener(type, () => { userScrolled = true; }, { passive: true });
   }
 
+  // A dish opens once its large photo is ready, so the photo grows out of the thumbnail as the
+  // dish opens, waiting at most OPEN_WAIT; meanwhile its thumbnail pulses (see app.css), so the
+  // tap shows it was noticed. A photo that takes longer grows in once it is there (growLate).
+  // Closing runs the opening backwards: the dish shows its closed row again at once, the large
+  // photo shrinks back into the thumbnail and the details fade while the dish shrinks.
+  const OPEN_WAIT = 1000;
+  const PULSE_AFTER = 150; // a photo that is quicker than this doesn't pulse first
+
   async function toggleDish(details) {
     if (animating) return;
+    animating = true; // also while waiting for the photo: a second tap waits for the first
     const opening = details.open ? null : details;
     const closing = details.open ? details : grid.querySelector('details[open]');
+    let photoReady = false;
+    if (opening) {
+      const row = opening.querySelector('.dish-row');
+      const pulse = setTimeout(() => row.classList.add('loading-photo'), PULSE_AFTER);
+      photoReady = await loadPhoto(opening, OPEN_WAIT);
+      clearTimeout(pulse);
+      row.classList.remove('loading-photo');
+    }
     const thumbRect = opening?.querySelector('.thumb')?.getBoundingClientRect();
-    const photoReady = opening ? await loadPhoto(opening, 400) : false;
-    animating = true;
     userScrolled = false;
 
     const dishes = [opening, closing].filter(Boolean);
     const startHeight = new Map(dishes.map((d) => [d, d.offsetHeight]));
     const anchor = opening?.closest('.dish');
     const scrollStart = window.scrollY;
+    const closingExpanded = closing?.classList.contains('expanded');
+    const photoRect = closingExpanded ? closing.querySelector('.photo').getBoundingClientRect() : null;
+    const detailTop = closing?.querySelector('.dish-detail')?.getBoundingClientRect().top;
 
     // Lay out the end state, measure it, then go back to the start and animate in between.
-    const closingExpanded = closing?.classList.contains('expanded');
     if (closing) {
       closing.open = false;
       setExpanded(closing, false);
@@ -636,15 +653,8 @@
         d.style.clipPath = '';
       }
       animating = false;
-      // A photo that took longer than the wait above appears when it arrives.
-      if (opening && !photoReady) {
-        loadPhoto(opening, 0).then((ok) => {
-          if (!ok || !opening.open) return;
-          const from = opening.querySelector('.thumb').getBoundingClientRect();
-          setExpanded(opening, true);
-          growPhoto(opening, from);
-        });
-      }
+      // A photo that took longer than the wait above grows in when it arrives.
+      if (opening && !photoReady) loadPhoto(opening, 0).then((ok) => { if (ok) growLate(opening); });
     };
 
     if (reduceMotion.matches) {
@@ -654,12 +664,19 @@
     }
 
     let fades = [];
+    let ghost = null;
     if (closing) {
-      // The closing dish keeps showing its content while it shrinks, fading out.
+      // The closing dish shows its closed row at once (the description already cut to two
+      // lines, see app.css). Its details stay where they were, below the large photo, and fade
+      // out as the dish shrinks over them. The large photo, a copy of it on top, shrinks back
+      // into the thumbnail.
       closing.open = true;
-      setExpanded(closing, closingExpanded);
-      fades = [...closing.querySelectorAll('.dish-detail, .photo')].map((part) =>
-        part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: DURATION * 0.6, fill: 'forwards' }));
+      closing.classList.add('closing');
+      fades = [...closing.querySelectorAll('.dish-detail')].map((part) => {
+        const stay = `translateY(${detailTop - part.getBoundingClientRect().top}px)`;
+        return part.animate([{ opacity: 1, transform: stay }, { opacity: 0, transform: stay }], { duration: DURATION * 0.6, fill: 'forwards' });
+      });
+      if (photoRect) ghost = shrinkPhoto(closing, photoRect);
     }
     for (const d of dishes) {
       // Clip only at the top and bottom: the large photo reaches past the dish's sides to
@@ -688,13 +705,61 @@
       }
       if (closing) {
         closing.open = false;
-        setExpanded(closing, false);
+        closing.classList.remove('closing');
+        closing.style.position = '';
+        ghost?.remove();
         for (const fade of fades) fade.cancel();
-        closing.querySelector('summary').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150 });
       }
       finish();
     };
     requestAnimationFrame(step);
+  }
+
+  // shrinkPhoto puts a copy of a closing dish's large photo where the photo was (from, measured
+  // before the dish showed its closed row) and shrinks it into the thumbnail, fading out at the
+  // very end, so the thumbnail takes over. It returns the copy, for toggleDish to remove.
+  function shrinkPhoto(details, from) {
+    const thumb = details.querySelector('.thumb');
+    const photo = details.querySelector('.photo');
+    if (!thumb || !photo) return null;
+    const box = details.getBoundingClientRect();
+    const ghost = photo.cloneNode();
+    ghost.hidden = false;
+    ghost.removeAttribute('class');
+    Object.assign(ghost.style, {
+      position: 'absolute', left: `${from.left - box.left}px`, top: `${from.top - box.top}px`,
+      width: `${from.width}px`, height: `${from.height}px`, maxWidth: 'none', transformOrigin: 'top left', pointerEvents: 'none',
+    });
+    details.style.position = 'relative';
+    details.append(ghost);
+    const to = thumb.getBoundingClientRect();
+    const end = `translate(${to.left - from.left}px, ${to.top - from.top}px) scale(${to.width / from.width}, ${to.height / from.height})`;
+    ghost.animate([
+      { transform: 'none', opacity: 1 },
+      { transform: end, opacity: 1, offset: 0.85 },
+      { transform: end, opacity: 0 },
+    ], { duration: DURATION, easing: 'cubic-bezier(0.65, 0, 0.35, 1)', fill: 'forwards' });
+    return ghost;
+  }
+
+  // growLate shows a large photo that came after its dish opened: the dish grows to its new
+  // height while the photo grows out of the thumbnail, as on opening, instead of the photo
+  // popping in. A dish opening or closing meanwhile just gets the photo.
+  function growLate(details) {
+    if (!details.open) return;
+    const from = details.querySelector('.thumb')?.getBoundingClientRect();
+    const before = details.offsetHeight;
+    setExpanded(details, true);
+    if (animating || !from || reduceMotion.matches) return;
+    const after = details.offsetHeight;
+    animating = true;
+    details.style.clipPath = 'inset(0 -20px)';
+    growPhoto(details, from);
+    details.animate([{ height: `${before}px` }, { height: `${after}px` }], { duration: DURATION, easing: 'cubic-bezier(0.65, 0, 0.35, 1)' })
+      .finished.catch(() => {}).finally(() => {
+        details.style.clipPath = '';
+        animating = false;
+      });
   }
 
   // The large photo starts loading when a closed dish is first touched, not when the touch

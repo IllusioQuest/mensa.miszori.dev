@@ -298,8 +298,11 @@ html[data-open-all] .canteen-head {
 .dishes { list-style: none; }
 .dish { border-top: 1px solid var(--line); }
 .dish:first-child, .dish.first-shown { border-top: 0; }
-/* An opened dish has no divider above it: its large photo or details set it apart. */
-.dish:has(> details[open]) { border-top-color: transparent; }
+/* An opened dish has no divider above it: its large photo or details set it apart. The divider
+   fades out as the dish opens and back in as it closes, as long as the dish takes for that (see
+   DURATION in app.js); a closing dish counts as closed from the start. */
+.dish { transition: border-top-color 0.32s ease-in-out; }
+.dish:has(> details[open]:not(.closing)) { border-top-color: transparent; }
 /* An opened dish's photo reaches past the text by --bleed: on phones exactly to the screen's
    edges (the page's side margin), on wide screens a little into the margin and the gap between
    the columns. Any more would let the page move sideways. */
@@ -316,7 +319,7 @@ html[data-open-all] .canteen-head {
    with and without photos line up evenly; an opened dish is as tall as it needs. */
 .dish-row { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 10px 0; min-height: 76px; align-content: start; }
 /* (Its small photo stays until the large one has taken its place.) */
-details[open] > .dish-row:not(.has-photo), details.expanded > .dish-row { min-height: 0; }
+details[open]:not(.closing) > .dish-row:not(.has-photo), details.expanded > .dish-row { min-height: 0; }
 /* The photo sits beside the text, outside the grid's rows: as a grid item it would stretch
    the gaps between short lines. */
 .dish-row.has-photo { grid-template-columns: 56px 1fr auto; position: relative; }
@@ -341,7 +344,8 @@ details.expanded .dish-row.has-photo { grid-template-columns: 1fr auto; }
 .dish-desc { grid-column: -3; }
 .dish-desc { color: var(--text-sub); font-size: 0.85rem; line-height: 1.4;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
-.dish details[open] .dish-desc { display: block; overflow: visible; }
+/* (While a dish closes, see toggleDish in app.js, it shows its closed row already.) */
+.dish details[open]:not(.closing) .dish-desc { display: block; overflow: visible; }
 .price { font-variant-numeric: tabular-nums; font-size: 0.95rem; font-weight: 600; text-align: right; white-space: nowrap; }
 .price small { font-size: inherit; color: var(--text-sub); }
 /* The diet's icon before the name: a square in the diet's own colour, as tall as the letters
@@ -398,6 +402,10 @@ details.expanded .dish-row.has-photo { grid-template-columns: 1fr auto; }
 .skeletons { display: none; }
 html.loading.waiting .skeletons { display: grid; animation: fade-in 0.2s ease-out; }
 @keyframes fade-in { from { opacity: 0; } }
+/* A dish waiting for its large photo before it opens (toggleDish in app.js): its small photo
+   pulses, so the tap shows it was noticed. */
+.dish-row.loading-photo .thumb { animation: pulse 0.7s ease-in-out infinite alternate; }
+@keyframes pulse { to { opacity: 0.45; } }
 html.loading #canteens, html.loading #no-results,
 html.loading #starred-hits, html.loading #hidden-count { display: none; }
 /* Spaced like the canteens. */

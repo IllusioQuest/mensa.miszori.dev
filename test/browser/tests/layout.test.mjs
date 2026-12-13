@@ -99,4 +99,66 @@ inEachBrowser((t) => {
       await s.close();
     }
   });
+
+  // The row of a closing dish: shown all along, as the dish shrinks back into it. Its details
+  // stay where they were as the dish shrinks over them.
+  test('a closing dish shows its row all along, its details stay, and it leaves nothing behind', async () => {
+    const s = await openSite(t);
+    try {
+      await s.page.evaluate(() => { window.row = [...document.querySelectorAll('.dish-row.has-photo')].find((row) => row.offsetParent); window.row.click(); });
+      await s.page.waitForFunction(() => window.row.parentElement.matches('[open].expanded') && !window.row.parentElement.style.height);
+      const { faintest, moved } = await s.page.evaluate(() => new Promise((resolve) => {
+        // Every frame until closed: the lowest opacity of the row's name, the row and the dish,
+        // and how far the details moved, while still shown.
+        const parts = [window.row.querySelector('.dish-name'), window.row, window.row.parentElement];
+        const detail = window.row.parentElement.querySelector('.dish-detail');
+        const from = detail.getBoundingClientRect().top;
+        let lowest = 1;
+        let most = 0;
+        const start = performance.now();
+        const sample = () => {
+          for (const part of parts) lowest = Math.min(lowest, Number(getComputedStyle(part).opacity));
+          if (window.row.parentElement.open) most = Math.max(most, Math.abs(detail.getBoundingClientRect().top - from));
+          if (performance.now() - start < 800) requestAnimationFrame(sample);
+          else resolve({ faintest: lowest, moved: most });
+        };
+        window.row.click();
+        requestAnimationFrame(sample);
+      }));
+      assert.equal(faintest, 1, 'the row faded');
+      assert.ok(moved < 1, `the details moved ${moved}px`);
+      const left = await s.page.evaluate(() => {
+        const details = window.row.parentElement;
+        return { open: details.open, classes: details.className, style: details.getAttribute('style') || '', copies: details.querySelectorAll('img:not([class])').length };
+      });
+      assert.deepEqual(left, { open: false, classes: '', style: '', copies: 0 });
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('a dish whose large photo is slow opens within a second, and the photo grows in when it comes', async () => {
+    const s = await openSite(t);
+    try {
+      // The large photo isn't saved yet, and comes after 2.5 s.
+      await s.page.evaluate(async () => {
+        window.row = [...document.querySelectorAll('.dish-row.has-photo')].find((row) => row.offsetParent);
+        await (await caches.open('mp-photos')).delete(new URL(window.row.querySelector('.photo').dataset.src, location.href).href);
+      });
+      await t.site.mode('photodelay=2500');
+      await s.page.evaluate(() => window.row.click());
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      assert.equal(await s.page.evaluate(() => window.row.classList.contains('loading-photo')), true, 'the thumbnail doesn\'t pulse');
+      await s.page.waitForFunction(() => window.row.parentElement.open, null, { timeout: 2000 });
+      assert.equal(await s.page.evaluate(() => window.row.parentElement.classList.contains('expanded')), false);
+      assert.equal(await s.page.evaluate(() => window.row.classList.contains('loading-photo')), false);
+      await s.page.waitForFunction(() => window.row.parentElement.classList.contains('expanded'), null, { timeout: 5000 });
+      await s.page.waitForFunction(() => !window.row.parentElement.getAttribute('style'), null, { timeout: 2000 });
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await t.site.mode();
+      await s.close();
+    }
+  });
 });
