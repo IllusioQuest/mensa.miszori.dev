@@ -245,8 +245,8 @@ async function storePage(pages, day, response, saved = Date.now()) {
 // refreshPage checks a day's page for app.js, which is showing the saved copy. When the
 // server's hash is the saved copy's, it is current; otherwise the page is fetched again and
 // saved. It answers {online: false} when the server can't be reached, else whether the menus
-// differ from the copy shown (see menusChanged) and, for a newer copy, the version of the
-// static files it uses.
+// differ from the copy shown (see menusChanged), whether only photos do (photosOnly) and, for a
+// newer copy, the version of the static files it uses.
 async function refreshPage(day) {
   try {
     const pages = await caches.open(PAGES);
@@ -261,7 +261,10 @@ async function refreshPage(day) {
     const html = await storePage(pages, day, response);
     if (!html) return { online: true, changed: false }; // not saved: the copy shown stays
     saving = saving.then(pruneStatic).catch(() => {});
-    return { online: true, changed: !shown || menusChanged(await shown.text(), html), version: versionOf(html) };
+    const before = shown && await shown.text();
+    const changed = !before || menusChanged(before, html);
+    const photosOnly = changed && Boolean(before) && withoutPhotos(before) === withoutPhotos(html);
+    return { online: true, changed, photosOnly, version: versionOf(html) };
   } catch {
     return { online: false };
   }
@@ -276,6 +279,16 @@ const menusOf = (html) => html.match(/<body[^>]*?\sdata-menus="([0-9a-f]+)"/)?.[
 function menusChanged(shown, html) {
   if (menusOf(shown) && menusOf(html)) return menusOf(shown) !== menusOf(html);
   return content(shown) !== content(html);
+}
+
+// withoutPhotos is content without the dishes' photos, to tell a newer copy that only has
+// other photos (one that came later, mostly) from one with other menus: app.js puts in the
+// photos dish by dish, and shows other menus all at once (see updateMenus).
+function withoutPhotos(html) {
+  return content(html)
+    .replace(/<img class="(?:thumb|photo)"[^>]*>/g, '')
+    .replace(/ has-photo/g, '')
+    .replace(/\s+/g, ' ');
 }
 
 // content is the part of a page that matters for comparing two copies: the menus and the list

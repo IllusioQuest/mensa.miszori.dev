@@ -13,6 +13,9 @@
 // the tests use to change things:
 //
 //	POST /__test/change?day=YYYY-MM-DD   renames the first dish of that day ("... (changed)")
+//	POST /__test/photo?day=YYYY-MM-DD    gives the dish of that day without a photo (the
+//	                                     third lunch dish of the first canteen) one, as when a
+//	                                     photo comes later; answers "photo <canteen> <day>"
 //	POST /__test/mode?delay=ms           answers everything after that long
 //	POST /__test/mode?down=1             drops every connection, as if offline
 //	POST /__test/mode?hang=1             answers nothing, as iPhones in flight mode do: their
@@ -105,7 +108,7 @@ func main() {
 		},
 		StaleAfter: 6 * time.Hour,
 	}
-	t := &controls{site: site.Handler(), store: store, catalog: cat}
+	t := &controls{site: site.Handler(), store: store, catalog: cat, photoSource: source.URL}
 
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -150,9 +153,10 @@ func fill(store *menu.Store, cat *catalog.Catalog, zone *time.Location, photoSou
 // controls answers the tests' own addresses (see the top of this file) and passes everything
 // else to the site, slowed down or dropped as the tests ask.
 type controls struct {
-	site    http.Handler
-	store   *menu.Store
-	catalog *catalog.Catalog
+	site        http.Handler
+	store       *menu.Store
+	catalog     *catalog.Catalog
+	photoSource string
 
 	mu         sync.Mutex
 	delay      time.Duration
@@ -167,6 +171,9 @@ func (c *controls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/__test/change":
 		c.change(w, r.URL.Query().Get("day"))
+		return
+	case "/__test/photo":
+		c.photo(w, r.URL.Query().Get("day"))
 		return
 	case "/__test/mode":
 		q := r.URL.Query()
@@ -321,6 +328,25 @@ func (c *controls) change(w http.ResponseWriter, day string) {
 		d.Lunch.Dishes, d.Dinner.Dishes = lunch, dinner
 		c.store.Replace(canteen.ID, day, day, map[string]menu.Day{day: d})
 		fmt.Fprintln(w, "changed", canteen.ID, day)
+		return
+	}
+	http.Error(w, "no menus on "+day, http.StatusNotFound)
+}
+
+// photo gives the third lunch dish of a day's first canteen, the one without a photo, a photo,
+// so the day's page changes by that photo only.
+func (c *controls) photo(w http.ResponseWriter, day string) {
+	menus := c.store.On(day)
+	for _, canteen := range c.catalog.Canteens {
+		d, ok := menus[canteen.ID]
+		if !ok {
+			continue
+		}
+		lunch := append([]menu.Dish{}, d.Lunch.Dishes...)
+		lunch[2].Photo = c.photoSource + "/later/" + day + ".jpg"
+		d.Lunch.Dishes = lunch
+		c.store.Replace(canteen.ID, day, day, map[string]menu.Day{day: d})
+		fmt.Fprintln(w, "photo", canteen.ID, day)
 		return
 	}
 	http.Error(w, "no menus on "+day, http.StatusNotFound)

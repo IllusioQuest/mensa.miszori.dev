@@ -109,6 +109,60 @@ inEachBrowser((t) => {
     }
   });
 
+  test('a photo that came later fades in on its dish alone', async () => {
+    const s = await openSite(t);
+    try {
+      const [, canteen] = (await t.site.photo(s.days[0])).split(' ');
+      await t.site.mode('delay=1000'); // the server answers once the page is marked
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`); // the saved copy, checked after
+      const lunch = `.canteen[data-id="${canteen}"] .dishes[data-meal="lunch"]`;
+      const thumbs = await s.page.$$eval(`${lunch} .thumb`, (imgs) => imgs.map((img) => img.getAttribute('src')));
+      assert.equal(thumbs.length, 2);
+      await s.page.evaluate(() => {
+        window.samePage = true;
+        for (const dish of document.querySelectorAll('.dish')) dish.dataset.mark = '';
+      });
+      await s.page.waitForFunction((lunch) => document.querySelectorAll(`${lunch} .thumb`).length === 3, lunch, { timeout: 10000 });
+      // The new photo is loaded as it shows (the others may wait for the lunch to show).
+      assert.ok(await s.page.$$eval(`${lunch} .thumb`, (imgs, thumbs) => imgs.find((img) => !thumbs.includes(img.getAttribute('src'))).naturalWidth > 0, thumbs));
+      assert.equal(await s.page.evaluate(() => window.samePage), true, 'the page was loaded again');
+      assert.equal(await s.page.$$eval('.dish:not([data-mark])', (dishes) => dishes.length), 0, 'the dishes were replaced');
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await t.site.mode();
+      await s.close();
+    }
+  });
+
+  test('new menus fade in where the visitor is, with the dish they opened still open', async () => {
+    const s = await openSite(t);
+    try {
+      await t.site.change(s.days[0]);
+      await t.site.mode('delay=1500'); // the server answers once a dish is open
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`); // the saved copy, checked after
+      await s.page.evaluate(() => { window.samePage = true; });
+      await s.page.waitForFunction(() => !document.documentElement.classList.contains('loading'));
+      await s.page.locator('.dishes:not([hidden]) > .dish:not([hidden]) summary').last().click();
+      await new Promise((resolve) => setTimeout(resolve, 800)); // it opens
+      const place = () => s.page.evaluate(() => {
+        const dish = document.querySelector('.dish details[open]')?.closest('.dish');
+        return { dish: dish?.dataset.name, top: Math.round(dish?.getBoundingClientRect().top), scrolled: scrollY };
+      });
+      const before = await place();
+      assert.ok(before.dish && before.scrolled > 0, `opened ${JSON.stringify(before)}`);
+      await s.page.waitForFunction(() => [...document.querySelectorAll('.name-text')].some((n) => n.textContent.endsWith('(changed)')), null, { timeout: 15000 });
+      await new Promise((resolve) => setTimeout(resolve, 1000)); // the menus fade in
+      const after = await place();
+      assert.equal(after.dish, before.dish, 'the open dish closed');
+      assert.ok(Math.abs(after.top - before.top) <= 2, `moved from ${before.top} to ${after.top}`);
+      assert.equal(await s.page.evaluate(() => window.samePage), true, 'the page was loaded again');
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await t.site.mode();
+      await s.close();
+    }
+  });
+
   test('after a deploy, opening the site keeps the saved copy, and the next start opens the new version', async () => {
     const s = await openSite(t);
     try {

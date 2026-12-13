@@ -959,6 +959,10 @@
   // If the day doesn't come within SWITCH_WAIT (iPhones in flight mode keep a request waiting
   // instead of failing it), the menus shown stay. A page built for other CSS and JavaScript
   // (after a deploy) is opened the usual way instead.
+  //
+  // With keep, it is the same day with newer menus (see updateMenus): the visitor stays where
+  // they were (see rememberPlace), with the same meal, and no placeholders show, as the menus
+  // come from sw.js, which just saved them.
 
   const SWITCH_WAIT = 8000;
   const FADE_OUT = 200; // the old menus fading
@@ -967,7 +971,8 @@
   let fading = null; // the old menus' fade-out, which holds them invisible until the new fade in
   const versionOf = (doc) => new URL(doc.querySelector('script[src*="/static/app.js"]')?.src || '/', location.href).searchParams.get('v');
 
-  async function switchDay(href, push, failed = () => {}) {
+  async function switchDay(href, push, failed = () => {}, keep = false) {
+    const place = keep ? rememberPlace() : null;
     switching?.abort();
     const controller = new AbortController();
     switching = controller;
@@ -979,7 +984,7 @@
     const fade = grid.animate([{ opacity: from }, { opacity: 0 }], { duration: FADE_OUT, fill: 'forwards' });
     fading = fade;
     const faded = new Promise((resolve) => setTimeout(resolve, FADE_OUT));
-    const slow = setTimeout(() => {
+    const slow = keep ? null : setTimeout(() => {
       root.classList.add('loading', 'waiting');
       window.scrollTo(0, 0);
     }, FADE_OUT + SKELETON_AFTER);
@@ -1032,7 +1037,9 @@
     // 0px and all land in the first column (see placeCards); nothing is drawn in between.
     const waiting = root.matches('.loading.waiting'); // boot.js may have left "waiting" alone
     root.classList.remove('loading', 'waiting');
-    showDay(doc);
+    showDay(doc, keep);
+    if (place) await restorePlace(place);
+    if (!current()) return;
     const photos = firstPhotos();
     if (waiting) root.classList.add('loading', 'waiting');
     if (photos.length) {
@@ -1096,7 +1103,8 @@
   }
 
   // showDay puts the day of doc, a page from the server or sw.js, in place of the one shown.
-  function showDay(doc) {
+  // With keep, it is newer menus of the same day: the meal shown and the scrolling stay.
+  function showDay(doc, keep = false) {
     // The day, and for a saved copy when it was saved and which days are saved (see sw.js).
     for (const key of ['date', 'saved', 'savedDays']) {
       if (doc.body.dataset[key] === undefined) delete body.dataset[key];
@@ -1105,8 +1113,7 @@
     // The server's note ("No menus for Saturday …") and the notes this script wrote for the
     // day before.
     for (const note of document.querySelectorAll('main > p.notice:not([id])')) note.remove();
-    document.getElementById('new-menus').after(...doc.querySelectorAll('main > p.notice:not([id])'));
-    document.getElementById('new-menus').hidden = true;
+    offlineNotice.after(...doc.querySelectorAll('main > p.notice:not([id])'));
     // Offline, the notice stays, with the time of the menus now shown.
     if (!body.dataset.saved) shownAt = Date.now();
     if (connection === 'offline') showOffline();
@@ -1122,12 +1129,16 @@
     isToday = body.dataset.date === zurichDate();
     searchText = buildSearchText();
     dayLinks = [...document.querySelectorAll('[data-day-link]')];
-    state.meal = firstMeal();
-    showMealLabel();
-    if (new URLSearchParams(location.search).has('meal')) mealOnLinks();
+    if (!keep) {
+      state.meal = firstMeal();
+      showMealLabel();
+      if (new URLSearchParams(location.search).has('meal')) mealOnLinks();
+    }
     showLanguage(); // the new elements' attributes
-    window.scrollTo(0, 0);
-    setShift(0);
+    if (!keep) {
+      window.scrollTo(0, 0);
+      setShift(0);
+    }
     lastLayout = ''; // new cards: setUpMenus lays them out (see apply)
     setUpMenus();
     markCalendar();
@@ -1648,9 +1659,9 @@
   // checkSaved asks sw.js whether the page is current (see refreshPage in sw.js); once the
   // server answered:
   //   - the notice goes (if shown) and every day is back,
-  //   - if the menus changed: the new ones replace them in place, the way another day would
-  //     (sw.js saved them meanwhile), unless the visitor already started using the page; then
-  //     a notice offers them instead, so nothing jumps while reading,
+  //   - if the menus changed, the new ones show where the visitor is (see updateMenus; sw.js
+  //     saved them meanwhile): only the dishes whose photo came, or all the menus fading in,
+  //     staying scrolled where they were, with the dish they opened still open,
   //   - if only the site changed (a deploy), the page stays as it is: loading it again would
   //     flash just as it opened. sw.js saved the new version, which opens on the next start.
   // Without an answer it asks again as soon as the connection is back (see the connection). A
@@ -1671,10 +1682,7 @@
     showSavedDays();
     const showSoon = setTimeout(() => { if (connection !== 'online') showOffline(); }, OFFLINE_AFTER);
     if (offlineNow()) setConnection('offline');
-    let inUse = false;
-    for (const type of ['pointerdown', 'keydown', 'wheel', 'touchstart']) {
-      window.addEventListener(type, () => { inUse = true; }, { once: true, passive: true });
-    }
+    const date = body.dataset.date;
     let answered = false;
     const ask = () => (answered ? Promise.resolve() : askWorker({ refresh: body.dataset.date })).then((answer) => {
       if (!answer?.online || answered) return;
@@ -1689,13 +1697,126 @@
         saveDays();
         return;
       }
-      if (inUse) document.getElementById('new-menus').hidden = false;
-      else if (answer.reload) location.reload(); // the day has passed
-      else switchDay(location.href, false);
+      if (answer.reload) location.reload(); // the day has passed
+      // Unless the visitor went to another day meanwhile.
+      else if (body.dataset.date === date && !switching) updateMenus(answer.photosOnly);
     });
     recheck = ask;
     ask().then(() => { if (!answered) showOffline(); }); // the server couldn't be reached
     return true;
+  }
+
+  // updateMenus shows the newer menus of the day shown that sw.js found (see checkSaved). When
+  // only photos changed, mostly one that came later, only those dishes fade out and back in
+  // with it (see updatePhoto). Any other change fades in all the menus, as switching days does,
+  // but the visitor stays where they were (see rememberPlace). A dish opening or closing
+  // finishes first.
+  async function updateMenus(photosOnly) {
+    while (animating) await new Promise((resolve) => setTimeout(resolve, 50));
+    if (photosOnly) {
+      const doc = await fetch(location.href, { headers: { 'X-Mensaplan-Page': '1' } })
+        .then((response) => (response.ok ? response.text() : null))
+        .then((html) => html && new DOMParser().parseFromString(html, 'text/html'))
+        .catch(() => null);
+      if (body.dataset.date !== doc?.body.dataset.date || switching) return; // another day meanwhile
+      // Photos of a page for other CSS and JavaScript (after a deploy) might not fit.
+      if (versionOf(doc) === versionOf(document)) {
+        updatePhotos(doc);
+        return;
+      }
+    }
+    switchDay(location.href, false, () => {}, true);
+  }
+
+  function updatePhotos(doc) {
+    for (const key of ['saved', 'savedDays']) delete body.dataset[key];
+    shownAt = Date.now();
+    document.querySelector('.footer-inner > span').replaceWith(doc.querySelector('.footer-inner > span'));
+    const photoOf = (dish) => dish.querySelector('.thumb')?.getAttribute('src') || '';
+    for (const fresh of doc.querySelectorAll('#canteens .dish')) {
+      const card = fresh.closest('.canteen').dataset.id;
+      const meal = fresh.closest('.dishes').dataset.meal;
+      const dish = grid.querySelector(`.canteen[data-id="${CSS.escape(card)}"] .dishes[data-meal="${meal}"] > .dish[data-order="${fresh.dataset.order}"]`);
+      if (dish && photoOf(dish) !== photoOf(fresh)) updatePhoto(dish, fresh);
+    }
+    saveDays();
+  }
+
+  // updatePhoto gives dish the photo of fresh, the same dish in the newer page (or takes its
+  // photo away): it fades out, gets the photo once that is loaded, and fades back in. Open, it
+  // stays open, with the large photo, also loaded first. A photo that doesn't load within
+  // SETTLE_WAIT goes in anyway; if it fails, the dish shows without it (see dropPhoto).
+  const PHOTO_FADE = 200;
+  async function updatePhoto(dish, fresh) {
+    const details = dish.querySelector('details');
+    const thumb = fresh.querySelector('.thumb');
+    const photo = fresh.querySelector('.photo');
+    const decoded = (src) => {
+      const img = new Image();
+      img.src = src;
+      return img.decode().catch(() => {});
+    };
+    const loaded = Promise.race([
+      Promise.all([thumb && decoded(thumb.getAttribute('src')), details.open && photo && decoded(photo.dataset.src)]),
+      new Promise((resolve) => setTimeout(resolve, SETTLE_WAIT)),
+    ]);
+    const fade = reduceMotion.matches ? null
+      : dish.animate([{ opacity: 1 }, { opacity: 0 }], { duration: PHOTO_FADE, fill: 'forwards' });
+    await Promise.all([loaded, fade?.finished]);
+    const row = dish.querySelector('.dish-row');
+    for (const old of row.querySelectorAll('.thumb, .photo')) old.remove();
+    row.classList.toggle('has-photo', Boolean(thumb));
+    row.prepend(...[thumb, photo].filter(Boolean).map((img) => document.importNode(img)));
+    if (details.open) setExpanded(details, await loadPhoto(details, PHOTO_FADE));
+    fade?.cancel();
+    if (fade) dish.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PHOTO_FADE, easing: 'ease-out' });
+  }
+
+  // rememberPlace notes where the visitor is in the menus, for restorePlace to bring them back
+  // there once newer menus replaced them: the open dish (only one is open, see toggleDish), with
+  // its list of all nutrition values, and the card closest to the top of the screen, each with
+  // how far from the top of the screen it is. A dish is known by its canteen, meal and name.
+  const dishKey = (dish) => [dish.closest('.canteen').dataset.id, dish.closest('.dishes').dataset.meal, dish.dataset.name].join('|');
+  function rememberPlace() {
+    const top = (el) => el.getBoundingClientRect().top;
+    const below = topbar.getBoundingClientRect().bottom;
+    const card = [...grid.querySelectorAll('.canteen')]
+      .filter((c) => c.offsetParent && c.getBoundingClientRect().bottom > below)
+      .sort((a, b) => top(a) - top(b))[0];
+    const open = settings.openAll === true ? null : grid.querySelector('.dish details[open]')?.closest('.dish');
+    return {
+      card: card && { id: card.dataset.id, top: top(card) },
+      open: open && {
+        key: dishKey(open),
+        top: top(open),
+        nutrition: open.querySelector('[data-nutrition-toggle]')?.getAttribute('aria-expanded') === 'true',
+      },
+    };
+  }
+
+  // restorePlace opens the dish that was open again, with its large photo once loaded (within a
+  // moment), and scrolls so that it, or else the card, is where it was on the screen.
+  async function restorePlace(place) {
+    let anchor = null;
+    let at = 0;
+    const dish = place.open && [...grid.querySelectorAll('.dish')].find((d) => dishKey(d) === place.open.key);
+    if (dish) {
+      const details = dish.querySelector('details');
+      addDetail(details);
+      addSummary(details);
+      details.open = true;
+      const nutrition = details.querySelector('[data-nutrition-toggle]');
+      if (place.open.nutrition && nutrition) {
+        nutrition.setAttribute('aria-expanded', 'true');
+        addNutrition(details).hidden = false;
+      }
+      setExpanded(details, await loadPhoto(details, 1000));
+      [anchor, at] = [dish, place.open.top];
+    } else if (place.card) {
+      anchor = grid.querySelector(`.canteen[data-id="${CSS.escape(place.card.id)}"]`);
+      at = place.card.top;
+    }
+    if (anchor?.offsetParent) window.scrollTo(0, window.scrollY + anchor.getBoundingClientRect().top - at);
   }
 
   // askWorker sends sw.js a message and waits for its answer; undefined if it has none.

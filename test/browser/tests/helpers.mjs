@@ -53,6 +53,7 @@ async function startSite() {
     stop: () => child.kill(),
     // The site's test controls (see ../site/main.go).
     change: (day) => fetch(`${url}/__test/change?day=${day}`, { method: 'POST' }).then((r) => r.text()),
+    photo: (day) => fetch(`${url}/__test/photo?day=${day}`, { method: 'POST' }).then((r) => r.text()),
     mode: (query = '') => fetch(`${url}/__test/mode?${query}`, { method: 'POST' }),
     log: () => fetch(`${url}/__test/log`).then((r) => r.json()),
   };
