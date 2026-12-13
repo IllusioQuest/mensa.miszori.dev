@@ -1,0 +1,28 @@
+<!doctype html>
+<!-- Source of the launch images in internal/web/static/launch/: what an iPhone shows while the
+     site, added to the home screen, starts (some seconds on a cold start, before the page can
+     draw anything). The name on two lines, in the page's colours: black on white, or white on
+     black when the phone is in dark mode. To regenerate them, see launch-images.mjs in
+     test/browser. -->
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+@font-face { font-family: 'Instrument Sans Variable'; src: url('../internal/web/static/fonts/instrument-sans-latin-wght-normal.woff2') format('woff2'); font-weight: 400 700; }
+* { margin: 0; box-sizing: border-box; }
+html, body { height: 100%; }
+/* The colours are the page's --bg and --text (see app.css), so the page takes over seamlessly. */
+body {
+  background: #ffffff; color: #0a0a0a;
+  font-family: 'Instrument Sans Variable', sans-serif;
+  display: grid; place-items: center;
+}
+@media (prefers-color-scheme: dark) { body { background: #000000; color: #ffffff; } }
+h1 { font-size: 13vw; font-weight: 700; letter-spacing: -0.05em; line-height: 0.9; text-align: center; }
+</style>
+</head>
+<body>
+<h1>Mensaplan<br>Zürich</h1>
+</body>
+</html>

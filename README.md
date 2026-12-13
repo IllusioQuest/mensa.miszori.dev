@@ -141,7 +141,7 @@ Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄───�
 | `internal/photos/` | Downloads, resizes and caches dish photos. It serves only photos of dishes on the menus. |
 | `internal/web/` | The web server: routes, all texts in English and German, the page template, and `static/` (CSS, JavaScript, fonts). |
 | `test/browser/` | Browser tests of `app.js` and `sw.js` in Chrome and WebKit, with Playwright, and the test site they run against. |
-| `docs/` | The demo GIF, and `og-image.html`, the source of the image shown when a link to the site is shared. |
+| `docs/` | The demo GIF; `og-image.html`, the source of the image shown when a link to the site is shared; and `launch-image.html`, the source of the images an iPhone shows while the app added to the home screen starts (`npm run launch-images` in `test/browser`). |
 
 Routes: `/` is the page (`?day=YYYY-MM-DD&meal=lunch|dinner`).
 `/photos/<key>.jpg` and `/photos/<key>-large3.jpg` serve photos. `/api/days` lists a short hash

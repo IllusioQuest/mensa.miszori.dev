@@ -329,7 +329,11 @@ async function saveStatic(html) {
   if (!version) return false;
   const name = STATIC_PREFIX + version;
   const cache = await caches.open(name);
-  const urls = new Set((html.match(/\/static\/[^"'\s]+/g) || []).map((path) => new URL(path, self.location).href));
+  // Not the launch images (see launchImages in server.go): the page doesn't show them, and
+  // there are some 24.
+  const urls = new Set((html.match(/\/static\/[^"'\s]+/g) || [])
+    .filter((path) => !path.startsWith('/static/launch/'))
+    .map((path) => new URL(path, self.location).href));
   try {
     // The fonts are linked from app.css, relative to it.
     for (const css of [...urls].filter((url) => new URL(url).pathname.endsWith('.css'))) {

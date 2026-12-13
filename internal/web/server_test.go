@@ -351,3 +351,48 @@ func TestBuildCalendar(t *testing.T) {
 		t.Errorf("no menus: %d weeks", len(got.Weeks))
 	}
 }
+
+// The page links every launch image, for its screen and colours, and each is served.
+func TestLaunchImages(t *testing.T) {
+	zone, _ := time.LoadLocation("Europe/Zurich")
+	store, err := menu.Open(filepath.Join(t.TempDir(), "menus.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cat, err := catalog.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := (&Server{Zone: zone, Store: store, Catalog: cat, Photos: http.NotFoundHandler(), Log: slog.Default()}).Handler()
+	get := func(target string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", target, nil))
+		return w
+	}
+
+	links := regexp.MustCompile(`<link rel="apple-touch-startup-image" href="([^"]+)" media="([^"]+)">`).
+		FindAllStringSubmatch(get("/").Body.String(), -1)
+	if len(links) == 0 {
+		t.Fatal("the page links no launch images")
+	}
+	themes := map[string]int{}
+	for _, link := range links {
+		href, media := link[1], link[2]
+		m := regexp.MustCompile(`/static/launch/(\d+)x(\d+)x(\d)-(light|dark)\.png\?v=`).FindStringSubmatch(href)
+		if m == nil {
+			t.Errorf("unexpected launch image %q", href)
+			continue
+		}
+		want := fmt.Sprintf("(device-width: %spx) and (device-height: %spx) and (-webkit-device-pixel-ratio: %s) and (orientation: portrait) and (prefers-color-scheme: %s)", m[1], m[2], m[3], m[4])
+		if media != want {
+			t.Errorf("%s: media = %q, want %q", href, media, want)
+		}
+		themes[m[4]]++
+		if w := get(href); w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" {
+			t.Errorf("%s: status %d, Content-Type %q", href, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+	if themes["light"] != themes["dark"] {
+		t.Errorf("%d light and %d dark launch images", themes["light"], themes["dark"])
+	}
+}

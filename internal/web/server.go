@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -49,7 +50,8 @@ type Server struct {
 	Release string
 
 	page    *template.Template
-	version string // changes whenever a static file changes; see staticVersion
+	version string        // changes whenever a static file changes; see staticVersion
+	launch  []launchImage // see launchImages
 }
 
 // Handler returns the router with all routes.
@@ -70,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 
 	static, _ := fs.Sub(files, "static")
 	s.version = staticVersion(static)
+	s.launch = launchImages(static)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.home)
 	mux.Handle("GET /static/", http.StripPrefix("/static/", cacheStatic(http.FileServerFS(static))))
@@ -153,6 +156,7 @@ type pageData struct {
 	T       func(key string, args ...any) string        // a text in Lang, for attributes and meta tags
 	B       func(key string, args ...any) template.HTML // a text in both languages, see tr
 	Version string                                      // appended to CSS and JS links, so browsers fetch new versions
+	Launch  []launchImage                               // the images iOS shows while the app starts
 	SiteURL string                                      // e.g. "https://mensa.miszori.dev", for link previews
 
 	Date      string // the day shown, YYYY-MM-DD
@@ -250,6 +254,7 @@ func (s *Server) buildPage(lang, requested, meal string, now time.Time) pageData
 		T:       func(key string, args ...any) string { return translate(lang, key, args...) },
 		B:       tr,
 		Version: s.version,
+		Launch:  s.launch,
 		Date:    date, IsToday: date == today,
 		DayLabel: both(shortDay("en", day), shortDay("de", day)),
 	}
@@ -480,6 +485,34 @@ func staticVersion(static fs.FS) string {
 		return nil
 	})
 	return hex.EncodeToString(sum.Sum(nil)[:6])
+}
+
+// launchImage is an image an iPhone shows while the site, added to the home screen, starts,
+// with the screens it is for.
+type launchImage struct {
+	Path  string // under /static/
+	Media string // e.g. "(device-width: 390px) and ... and (prefers-color-scheme: dark)"
+}
+
+// launchImages lists the launch images in static/launch, made by test/browser/launch-images.mjs.
+// iOS shows one only on a screen of exactly its size, so each is named for its screen, in
+// points and pixels per point, and its colours: 390x844x3-dark.png. On a cold start the
+// service worker takes iOS some seconds to start, which the image fills instead of a blank
+// screen. It can only follow the phone's light or dark mode, not the theme picked on the site.
+func launchImages(static fs.FS) []launchImage {
+	names, _ := fs.Glob(static, "launch/*.png")
+	name := regexp.MustCompile(`^launch/(\d+)x(\d+)x(\d)-(light|dark)\.png$`)
+	var images []launchImage
+	for _, path := range names {
+		m := name.FindStringSubmatch(path)
+		if m == nil {
+			continue
+		}
+		images = append(images, launchImage{Path: path, Media: fmt.Sprintf(
+			"(device-width: %spx) and (device-height: %spx) and (-webkit-device-pixel-ratio: %s) and (orientation: portrait) and (prefers-color-scheme: %s)",
+			m[1], m[2], m[3], m[4])})
+	}
+	return images
 }
 
 // cacheStatic lets browsers keep versioned links (?v=...) for a year, since their content

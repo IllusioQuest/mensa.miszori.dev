@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
-    "install-webkit": "playwright-core install webkit"
+    "install-webkit": "playwright-core install webkit",
+    "launch-images": "node launch-images.mjs"
   },
   "devDependencies": {
     "playwright-core": "1.65.1"

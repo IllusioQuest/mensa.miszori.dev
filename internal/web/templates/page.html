@@ -16,6 +16,10 @@
        sheet below). -->
   <link rel="manifest" href="/static/manifest.json?v={{.Version}}">
   <meta name="apple-mobile-web-app-title" content="Mensaplan">
+  <!-- What the app shows while it starts, instead of a blank screen (see launchImages). -->
+  {{- range .Launch}}
+  <link rel="apple-touch-startup-image" href="/static/{{.Path}}?v={{$.Version}}" media="{{.Media}}">
+  {{- end}}
   <!-- How the link looks when shared in a message or post (Open Graph, also read by
        iMessage, WhatsApp, Slack, Telegram, ...). -->
   <meta property="og:type" content="website">
