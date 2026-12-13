@@ -2,8 +2,12 @@ package photos
 
 import (
 	"bytes"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
+	"image/color"
 	"image/jpeg"
+	"image/png"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +65,7 @@ func TestHandler(t *testing.T) {
 	}
 
 	// The large photo was saved by the same download and keeps the original 3:2 shape. The
-	// earlier name of the large photo gets the same one.
+	// earlier names of the large photo get the same one.
 	rec = get("/photos/aa11" + LargeSuffix + ".jpg")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("large photo: status %d", rec.Code)
@@ -73,8 +77,10 @@ func TestHandler(t *testing.T) {
 	if b := img.Bounds(); b.Dx() != LargeWidth || b.Dy() != LargeWidth*2/3 {
 		t.Errorf("large photo is %v, want %dx%d", b, LargeWidth, LargeWidth*2/3)
 	}
-	if old := get("/photos/aa11-large.jpg"); old.Code != http.StatusOK || !bytes.Equal(old.Body.Bytes(), rec.Body.Bytes()) {
-		t.Errorf("the earlier name of the large photo: status %d, or not the current photo", old.Code)
+	for _, name := range []string{"aa11-large.jpg", "aa11-large2.jpg"} {
+		if old := get("/photos/" + name); old.Code != http.StatusOK || !bytes.Equal(old.Body.Bytes(), rec.Body.Bytes()) {
+			t.Errorf("%s, an earlier name of the large photo: status %d, or not the current photo", name, old.Code)
+		}
 	}
 
 	for path, want := range map[string]int{
@@ -85,6 +91,7 @@ func TestHandler(t *testing.T) {
 		"/photos/aa11.png":        http.StatusNotFound,
 		"/photos/bb22-large.jpg":  http.StatusNotFound,
 		"/photos/bb22-large2.jpg": http.StatusNotFound,
+		"/photos/bb22-large3.jpg": http.StatusNotFound,
 		"/photos/aa11-small.jpg":  http.StatusNotFound,
 	} {
 		if got := get(path).Code; got != want {
@@ -94,28 +101,31 @@ func TestHandler(t *testing.T) {
 }
 
 func TestTooLarge(t *testing.T) {
-	// A picture whose header says 5000x5000 (25 megapixels) is refused before decoding.
+	// A picture whose header says 5100x5000 (25.5 megapixels) is refused before decoding.
 	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = jpeg.Encode(w, image.NewGray(image.Rect(0, 0, 5000, 5000)), nil)
+		_ = jpeg.Encode(w, image.NewGray(image.Rect(0, 0, 5100, 5000)), nil)
 	}))
 	defer source.Close()
 	h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL},
 		Lookup: func(string) (string, bool) { return source.URL, true }}
 	if err := h.fetchOnce(source.URL, "aa"); err == nil {
-		t.Error("a 25 megapixel image was accepted")
+		t.Error("a 25.5 megapixel image was accepted")
 	}
 }
 
 func TestLargeCameraPhoto(t *testing.T) {
-	// 6000x3375 (20 megapixels), the size of a photo a canteen uploaded from its camera.
-	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = jpeg.Encode(w, image.NewGray(image.Rect(0, 0, 6000, 3375)), nil)
-	}))
-	defer source.Close()
-	h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL},
-		Lookup: func(string) (string, bool) { return source.URL, true }}
-	if err := h.fetchOnce(source.URL, "aa"); err != nil {
-		t.Errorf("a 20 megapixel photo was refused: %v", err)
+	// Sizes of photos canteens uploaded: 6000x3375 (20 megapixels) from a camera, 5712x4284
+	// (24.5 megapixels) from an iPhone 17 Pro.
+	for _, size := range []image.Rectangle{image.Rect(0, 0, 6000, 3375), image.Rect(0, 0, 5712, 4284)} {
+		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_ = jpeg.Encode(w, image.NewGray(size), nil)
+		}))
+		h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL},
+			Lookup: func(string) (string, bool) { return source.URL, true }}
+		if err := h.fetchOnce(source.URL, "aa"); err != nil {
+			t.Errorf("a %dx%d photo was refused: %v", size.Dx(), size.Dy(), err)
+		}
+		source.Close()
 	}
 }
 
@@ -410,14 +420,118 @@ func TestLongNarrowPhoto(t *testing.T) {
 }
 
 // No photo within the limits needs more memory than the whole resize budget, so none waits
-// for room that never comes; a tall one counts for far more than its pixels.
+// for room that never comes.
 func TestResizeMemory(t *testing.T) {
-	for _, s := range [][2]int{{6000, 4000}, {4000, 6000}, {4898, 4898}, {2449, 9796}, {9796, 2449}} {
+	for _, s := range [][2]int{{6124, 4082}, {4082, 6124}, {5000, 5000}, {2500, 10000}, {10000, 2500}} {
 		if m := resizeMemory(s[0], s[1], 8); m > maxResizing {
 			t.Errorf("%dx%d (16-bit) needs %d MB, more than the budget of %d MB", s[0], s[1], m>>20, maxResizing>>20)
 		}
 	}
-	if tall, wide := resizeMemory(2449, 9796, 4), resizeMemory(9796, 2449, 4); tall < 2*wide {
-		t.Errorf("tall photo counts %d MB, wide one %d MB: the resize buffer of the tall one is missing", tall>>20, wide>>20)
+}
+
+// The large photo is never taller than wide: a portrait photo is cut to its middle square,
+// a landscape or square one keeps its shape.
+func TestLargePhotoShape(t *testing.T) {
+	// A portrait photo with a white band in its middle third and black above and below.
+	portrait := image.NewGray(image.Rect(0, 0, 1000, 3000))
+	for y := 1000; y < 2000; y++ {
+		for x := range 1000 {
+			portrait.Pix[y*portrait.Stride+x] = 255
+		}
+	}
+	photos := map[string]image.Image{
+		"/portrait": portrait,
+		"/square":   image.NewGray(image.Rect(0, 0, 1000, 1000)),
+		"/wide":     image.NewGray(image.Rect(0, 0, 1600, 900)),
+	}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = jpeg.Encode(w, photos[r.URL.Path], &jpeg.Options{Quality: 100})
+	}))
+	defer source.Close()
+	urls := map[string]string{"aa11": "/portrait", "bb22": "/square", "cc33": "/wide"}
+	h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL},
+		Lookup: func(key string) (string, bool) { return source.URL + urls[key], true }}
+	for key, want := range map[string]image.Point{"aa11": {828, 828}, "bb22": {828, 828}, "cc33": {828, 466}} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, photoRequest(key+LargeSuffix+".jpg"))
+		img, err := jpeg.Decode(bytes.NewReader(rec.Body.Bytes()))
+		if err != nil {
+			t.Fatalf("%s: status %d, %v", urls[key], rec.Code, err)
+		}
+		if got := img.Bounds().Size(); got != want {
+			t.Errorf("%s: large photo is %v, want %v", urls[key], got, want)
+		}
+		if key == "aa11" {
+			// The middle square is all white: the crop is centred.
+			for _, p := range []image.Point{{414, 5}, {414, 414}, {414, 822}} {
+				if c := color.GrayModel.Convert(img.At(p.X, p.Y)).(color.Gray); c.Y < 200 {
+					t.Errorf("portrait: pixel %v is %d, want white (the middle of the photo)", p, c.Y)
+				}
+			}
+		}
+	}
+}
+
+// pngChunk is one PNG chunk: length, type, data and checksum, which is wrong when bad is set.
+func pngChunk(kind string, data []byte, bad bool) []byte {
+	c := binary.BigEndian.AppendUint32(nil, uint32(len(data)))
+	c = append(append(c, kind...), data...)
+	sum := crc32.ChecksumIEEE(c[4:])
+	if bad {
+		sum++
+	}
+	return binary.BigEndian.AppendUint32(c, sum)
+}
+
+// A PNG whose metadata has a wrong checksum, as FOOD2050 has sent, is still shown: browsers
+// ignore the metadata, and so does the handler.
+func TestPNGWithBrokenMetadata(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 400, 400))); err != nil {
+		t.Fatal(err)
+	}
+	good := buf.Bytes()
+	ihdrEnd := len(pngSignature) + 12 + 13 // IHDR has 13 bytes of data
+	broken := append(append(append([]byte{}, good[:ihdrEnd]...), pngChunk("eXIf", []byte("MM\x00*"), true)...), good[ihdrEnd:]...)
+	if _, err := png.Decode(bytes.NewReader(broken)); err == nil {
+		t.Fatal("the test image is not broken: Go's decoder reads it as it is")
+	}
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write(broken) }))
+	defer source.Close()
+	h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL},
+		Lookup: func(string) (string, bool) { return source.URL, true }}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, photoRequest("aa11.jpg"))
+	if rec.Code != http.StatusOK {
+		t.Errorf("status %d, want 200", rec.Code)
+	}
+}
+
+// stripPNG keeps what the decoder needs, transparency of a palette image included, and leaves
+// anything that isn't a whole PNG as it is.
+func TestStripPNG(t *testing.T) {
+	pal := image.NewPaletted(image.Rect(0, 0, 2, 1), color.Palette{color.NRGBA{255, 0, 0, 255}, color.NRGBA{0, 0, 255, 0}})
+	pal.Pix[1] = 1
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, pal); err != nil {
+		t.Fatal(err)
+	}
+	ihdrEnd := len(pngSignature) + 12 + 13
+	withText := append(append(append([]byte{}, buf.Bytes()[:ihdrEnd]...), pngChunk("tEXt", []byte("a\x00b"), false)...), buf.Bytes()[ihdrEnd:]...)
+	stripped := stripPNG(withText)
+	if !bytes.Equal(stripped, buf.Bytes()) {
+		t.Errorf("stripped PNG differs from the one without metadata")
+	}
+	img, err := png.Decode(bytes.NewReader(stripped))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, a := img.At(1, 0).RGBA(); a != 0 {
+		t.Error("the transparent pixel lost its transparency")
+	}
+	for _, raw := range [][]byte{[]byte("not a png"), withText[:len(withText)-5]} {
+		if got := stripPNG(raw); !bytes.Equal(got, raw) {
+			t.Errorf("stripPNG changed %d bytes that aren't a whole PNG", len(raw))
+		}
 	}
 }

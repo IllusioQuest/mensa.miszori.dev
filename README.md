@@ -144,7 +144,7 @@ Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄───�
 | `docs/` | The demo GIF, and `og-image.html`, the source of the image shown when a link to the site is shared. |
 
 Routes: `/` is the page (`?day=YYYY-MM-DD&meal=lunch|dinner`).
-`/photos/<key>.jpg` and `/photos/<key>-large2.jpg` serve photos. `/api/days` lists a short hash
+`/photos/<key>.jpg` and `/photos/<key>-large3.jpg` serve photos. `/api/days` lists a short hash
 of each offered day's page, which changes whenever its menus (or photos) do; the offline copies
 use it to see with one small request which saved days are current. `/healthz` answers while the
 server runs (Docker's health check uses it), shows the running version and lists sources that haven't refreshed for 6 hours
@@ -236,11 +236,11 @@ with a local certificate.
   downloaded only from ETH's and FOOD2050's image addresses, redirects included, so a broken
   or hostile source can't make the server call other addresses. A failed download is retried
   after 5 minutes at the earliest.
-- **Size limits on photos.** A source's image may be at most 15 MB and 24 megapixels, and no side
+- **Size limits on photos.** A source's image may be at most 15 MB and 25 megapixels, and no side
   more than four times as long as the other. Its size is checked before decoding, so one
   oversized image can't exhaust the memory. At most four photos are downloaded at a time, each
   only once, and resizing at the same time may use at most the memory of three of the largest
-  photos (counting the resizer's buffers, which grow with a photo's height), so photos arriving
+  photos (counting the resizer's buffers), so photos arriving
   together can't either. An image that makes a decoder crash fails only that photo.
 - **No accounts, no personal data.** Nothing on the server can be changed from outside:
   refreshes run only on the timer. Responses from the sources are size-limited. The logs leave

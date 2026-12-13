@@ -1,17 +1,19 @@
 // Package photos serves dish photos in two sizes: a small square thumbnail for the dish list
-// and a large one, in the photo's original shape, for an opened dish.
+// and a large one for an opened dish, in the photo's original shape but never taller than wide
+// (a portrait photo is cropped to its middle square).
 //
 // The sources' photos are large (ETH 1920x1280, UZH about 1400x1400, a few hundred KB each),
 // far too big for a phone. The first request for a photo downloads it once and saves both
 // sizes on disk; every later request is served from those files.
 //
-// Pages link to /photos/<key>.jpg (thumbnail) and /photos/<key>-large2.jpg (see LargeSuffix),
+// Pages link to /photos/<key>.jpg (thumbnail) and /photos/<key>-large3.jpg (see LargeSuffix),
 // where key is menu.PhotoKey of the source URL. The handler only fetches URLs it can look up by key, i.e.
 // photos of dishes on the menus, so it cannot be abused to download arbitrary addresses.
 package photos
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"image"
@@ -47,15 +49,16 @@ const (
 	LargeQuality = 75
 )
 
-// LargeSuffix ends the large photo's name (<key>-large2.jpg). Its number goes up whenever
-// LargeWidth or LargeQuality change: browsers keep a photo for a month and the offline copies
-// for as long as a page shows it, so only a new name makes them fetch the new size. The
-// earlier name, -large, is still answered with the current photo.
-const LargeSuffix = "-large2"
+// LargeSuffix ends the large photo's name (<key>-large3.jpg). Its number goes up whenever
+// the large photo's size, shape or quality change: browsers keep a photo for a month and the
+// offline copies for as long as a page shows it, so only a new name makes them fetch the new
+// one. The earlier names, -large and -large2 (before portrait photos were cropped), are still
+// answered with the current photo.
+const LargeSuffix = "-large3"
 
 // oldLargeSuffixes are the names of earlier sizes, answered like LargeSuffix; their files
 // are deleted by Prune.
-var oldLargeSuffixes = []string{"-large"}
+var oldLargeSuffixes = []string{"-large", "-large2"}
 
 // minSide sorts out placeholders: for some dishes ETH returns a small caterer logo instead of
 // a photo. The logos seen so far are 326 pixels on their short side, the smallest real ETH
@@ -65,10 +68,11 @@ const minSide = 350
 
 // Limits for what a source may send. Decoding needs about 4 bytes per pixel, so a huge image
 // could use gigabytes of memory. Most real photos are 2-3 megapixels, but canteens also upload
-// straight from phones, tablets and cameras: 12 to 20 megapixels and a few MB have been seen.
+// straight from phones, tablets and cameras: 12 to 24.5 megapixels (an iPhone 17 Pro's 5712 x
+// 4284) and a few MB have been seen.
 const (
 	maxBytes  = 15 << 20   // 15 MB
-	maxPixels = 24_000_000 // e.g. 6000 x 4000
+	maxPixels = 25_000_000 // e.g. 6124 x 4082
 )
 
 // retryAfter is how long a photo whose download failed is not tried again: every request for
@@ -80,33 +84,34 @@ const retryAfter = 5 * time.Minute
 const maxDownloads = 4
 
 // maxAspect is how many times longer one side of a photo may be than the other. Dish photos
-// are between 1:1 and about 16:9. A long, narrow image needs far more memory to resize than
-// its pixel count suggests (see resizeMemory), so it is refused.
+// are between 1:1 and about 16:9 (or 9:16 before cropping), so a longer image is refused.
 const maxAspect = 4
 
 // resizeMemory estimates the memory, in bytes, that decoding a w x h photo and making both
 // sizes of it needs: the decoded image (4 bytes per pixel, 8 for 16-bit images), the resizer's
 // temporary buffer for each size (32 bytes per output column and source row) and the outputs.
+// Both sizes are made from at most side (the shorter side) rows: a portrait photo is cropped.
 func resizeMemory(w, h, bytesPerPixel int) int {
-	largeW := min(w, LargeWidth)
-	largeH := (h*largeW + w/2) / w
 	side := min(w, h)
-	return w*h*bytesPerPixel + largeW*h*32 + largeW*largeH*4 + Size*side*32 + Size*Size*4
+	largeW := min(w, LargeWidth)
+	largeH := (side*largeW + w/2) / w
+	return w*h*bytesPerPixel + largeW*side*32 + largeW*largeH*4 + Size*side*32 + Size*Size*4
 }
 
 // maxResizing is how much memory (as estimated by resizeMemory) decoding and resizing may use
 // at the same time: three of the largest photos allowed, or four phone photos (as many as are
-// downloaded at a time). Without it, four of the largest at once used up to 1.85 GB of memory;
-// with it, 12 of the largest asked for at once peaked at 1.75 GB in a container with the 2 GB
-// limit of docker-compose.yml. No photo within maxPixels and maxAspect needs more than this.
-var maxResizing = 3 * resizeMemory(6000, 4000, 4)
+// downloaded at a time). Without it, four of the largest at once used up to 1.85 GB of memory.
+// With it, in a container with the limits of docker-compose.yml, 12 photos asked for at once
+// peaked at about 850 MiB when 6124 x 4082 JPEGs and at about 1000 MiB when 2500 x 10000 PNGs
+// (the tallest allowed). No photo within maxPixels and maxAspect needs more than this.
+var maxResizing = 3 * resizeMemory(6124, 4082, 4)
 
 var (
 	errNotAPhoto      = errors.New("image is a placeholder, not a photo")
 	errRecentlyFailed = errors.New("photo download failed recently")
 )
 
-// Handler serves GET /photos/{file}, where file is "<key>.jpg" or "<key>-large2.jpg" (or an
+// Handler serves GET /photos/{file}, where file is "<key>.jpg" or "<key>-large3.jpg" (or an
 // earlier name of the large photo, see LargeSuffix).
 type Handler struct {
 	Dir    string                                 // where thumbnails are cached
@@ -336,6 +341,7 @@ func (h *Handler) fetch(url, key string) error {
 	if len(raw) > maxBytes {
 		return fmt.Errorf("photo %s: larger than %d bytes", url, maxBytes)
 	}
+	raw = stripPNG(raw)
 	// Check the dimensions in the header before decoding the pixels.
 	config, _, err := image.DecodeConfig(bytes.NewReader(raw))
 	if err != nil {
@@ -381,11 +387,16 @@ func (h *Handler) fetch(url, key string) error {
 	thumb := image.NewRGBA(image.Rect(0, 0, Size, Size))
 	draw.CatmullRom.Scale(thumb, thumb.Bounds(), src, crop, draw.Src, nil)
 
-	// Large: the whole photo, scaled down to LargeWidth (never up).
-	width := min(b.Dx(), LargeWidth)
-	height := (b.Dy()*width + b.Dx()/2) / b.Dx() // rounded
+	// Large: the whole photo, scaled down to LargeWidth (never up). A portrait photo is cut to
+	// the same centred square as the thumbnail: an opened dish is never taller than wide.
+	whole := b
+	if b.Dy() > b.Dx() {
+		whole = crop
+	}
+	width := min(whole.Dx(), LargeWidth)
+	height := (whole.Dy()*width + whole.Dx()/2) / whole.Dx() // rounded
 	large := image.NewRGBA(image.Rect(0, 0, width, height))
-	draw.CatmullRom.Scale(large, large.Bounds(), src, b, draw.Src, nil)
+	draw.CatmullRom.Scale(large, large.Bounds(), src, whole, draw.Src, nil)
 
 	if err := os.MkdirAll(h.Dir, 0o755); err != nil {
 		return err
@@ -444,6 +455,40 @@ func (h *Handler) Prune() (removed int, err error) {
 		}
 	}
 	return removed, nil
+}
+
+// pngSignature starts every PNG file.
+const pngSignature = "\x89PNG\r\n\x1a\n"
+
+// pngChunks are the parts of a PNG that Go's decoder reads. It skips all others (metadata such
+// as EXIF, colour profiles and text) but still refuses the whole image when one of them has a
+// wrong checksum, which browsers ignore: FOOD2050 has sent photos whose EXIF chunk was broken.
+var pngChunks = map[string]bool{"IHDR": true, "PLTE": true, "tRNS": true, "IDAT": true, "IEND": true}
+
+// stripPNG returns a PNG with only the chunks in pngChunks, so broken metadata can't spoil a
+// photo. Anything else, and a PNG whose chunks don't add up, is returned as it is, for the
+// decoder to judge.
+func stripPNG(raw []byte) []byte {
+	if !bytes.HasPrefix(raw, []byte(pngSignature)) {
+		return raw
+	}
+	out := append(make([]byte, 0, len(raw)), pngSignature...)
+	rest := raw[len(pngSignature):]
+	for len(rest) >= 12 { // length, type and checksum take 12 bytes
+		n := binary.BigEndian.Uint32(rest)
+		if uint64(n) > uint64(len(rest)-12) {
+			break
+		}
+		chunk, kind := rest[:12+n], string(rest[4:8])
+		if pngChunks[kind] {
+			out = append(out, chunk...)
+		}
+		if kind == "IEND" {
+			return out
+		}
+		rest = rest[12+n:]
+	}
+	return raw
 }
 
 // validKey accepts only lowercase hex, so a key can never escape the cache folder.

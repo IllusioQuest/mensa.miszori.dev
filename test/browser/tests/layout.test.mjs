@@ -92,7 +92,7 @@ inEachBrowser((t) => {
         return img && img.complete && img.naturalWidth > 0 && { src: new URL(img.src).pathname, width: img.naturalWidth };
       }, null, { timeout: 10000 });
       const { src, width } = await photo.jsonValue();
-      assert.match(src, /^\/photos\/[0-9a-f]+-large2\.jpg$/);
+      assert.match(src, /^\/photos\/[0-9a-f]+-large3\.jpg$/);
       assert.equal(width, 828);
       assert.deepEqual(s.errors, []);
     } finally {
