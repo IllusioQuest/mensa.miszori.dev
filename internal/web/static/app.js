@@ -1767,6 +1767,10 @@
     for (const old of row.querySelectorAll('.thumb, .photo')) old.remove();
     row.classList.toggle('has-photo', Boolean(thumb));
     row.prepend(...[thumb, photo].filter(Boolean).map((img) => document.importNode(img)));
+    // Already downloaded above: no need to wait for it to come near the screen (a lazy photo
+    // in the meal not shown wouldn't load at all in Safari).
+    const added = row.querySelector('.thumb');
+    if (added) added.loading = 'eager';
     if (details.open) setExpanded(details, await loadPhoto(details, PHOTO_FADE));
     fade?.cancel();
     if (fade) dish.animate([{ opacity: 0 }, { opacity: 1 }], { duration: PHOTO_FADE, easing: 'ease-out' });

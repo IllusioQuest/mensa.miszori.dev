@@ -124,7 +124,8 @@ inEachBrowser((t) => {
       });
       await s.page.waitForFunction((lunch) => document.querySelectorAll(`${lunch} .thumb`).length === 3, lunch, { timeout: 10000 });
       // The new photo is loaded as it shows (the others may wait for the lunch to show).
-      assert.ok(await s.page.$$eval(`${lunch} .thumb`, (imgs, thumbs) => imgs.find((img) => !thumbs.includes(img.getAttribute('src'))).naturalWidth > 0, thumbs));
+      await waitFor(s.page, ({ lunch, thumbs }) => [...document.querySelectorAll(`${lunch} .thumb`)]
+        .find((img) => !thumbs.includes(img.getAttribute('src')))?.naturalWidth > 0, { lunch, thumbs }, { timeout: 3000 });
       assert.equal(await s.page.evaluate(() => window.samePage), true, 'the page was loaded again');
       assert.equal(await s.page.$$eval('.dish:not([data-mark])', (dishes) => dishes.length), 0, 'the dishes were replaced');
       assert.deepEqual(s.errors, []);
