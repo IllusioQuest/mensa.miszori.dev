@@ -478,14 +478,25 @@ async function photo(request) {
 // failing, and so does no answer within NETWORK_WAIT, since in flight mode iPhones don't fail the
 // request, they keep waiting for a connection. While offline (see the connection), the network
 // isn't tried at all.
+//
+// The saved days that have passed are deleted, with their photos, only once the page is
+// answered: opening the site waits for nothing else (savedDays leaves them out meanwhile).
 const NETWORK_WAIT = 3000;
 
-async function page(e, url) {
-  if (await removePages([])) e.waitUntil(prunePhotos()); // after answering, so the page isn't slowed down
+function page(e, url) {
+  const answer = answerPage(e, url);
+  e.waitUntil(answer.catch(() => {})
+    .then(() => removePages([]))
+    .then((removed) => removed && prunePhotos())
+    .catch(() => {}));
+  return answer;
+}
+
+async function answerPage(e, url) {
   const days = await savedDays();
   const day = url.searchParams.get('day') || days[0];
   const offline = isOffline() || e.request.headers.get('X-Mensaplan-Offline') === '1';
-  if (days.includes(day)) return e.request.headers.get('X-Mensaplan-Page') === '1' && !offline ? checkedPage(e, day) : savedPage(day);
+  if (days.includes(day)) return e.request.headers.get('X-Mensaplan-Page') === '1' && !offline ? checkedPage(e, day) : savedPage(day, false, days);
   const network = offline ? Promise.reject(new Error('offline')) : fromServer(e.request, undefined, true);
   const slow = new Promise((resolve) => setTimeout(resolve, NETWORK_WAIT, 'slow'));
   const first = await Promise.race([network.catch(() => null), slow]);
@@ -545,13 +556,13 @@ async function checkedPage(e, day) {
 
 // savedPage is the saved page of a day. Unless the server just confirmed it is current, it is
 // marked with data-saved, the time it was saved, so app.js knows to check it, and
-// data-saved-days, the days it can offer until then.
-async function savedPage(day, current = false) {
+// data-saved-days, the days it can offer until then (days, if the caller has them already).
+async function savedPage(day, current = false, days = null) {
   const saved = await (await caches.open(PAGES)).match(pageURL(day));
   let html = await saved.text();
   if (!current) {
-    const days = (await savedDays()).join(' ');
-    html = html.replace('<body ', `<body data-saved="${Number(saved.headers.get('x-saved'))}" data-saved-days="${days}" `);
+    const offered = (days || await savedDays()).join(' ');
+    html = html.replace('<body ', `<body data-saved="${Number(saved.headers.get('x-saved'))}" data-saved-days="${offered}" `);
   }
   return new Response(html, { headers: pageHeaders(saved.headers) });
 }
@@ -565,7 +576,9 @@ function pageHeaders(from) {
   return headers;
 }
 
-// savedDays lists the days with a saved page, in order.
+// savedDays lists the days with a saved page, in order, but not those that have passed, which
+// removePages deletes (see page).
 async function savedDays() {
-  return (await (await caches.open(PAGES)).keys()).map((r) => dayOf(r.url)).sort();
+  const now = today();
+  return (await (await caches.open(PAGES)).keys()).map((r) => dayOf(r.url)).filter((day) => day >= now).sort();
 }

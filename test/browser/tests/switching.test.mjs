@@ -144,6 +144,29 @@ inEachBrowser((t) => {
     }
   });
 
+  test('a saved day that has passed is not offered, and is deleted once the page opened', async () => {
+    const s = await openSite(t);
+    try {
+      const past = new URL('/?day=2000-01-03', t.site.url).href;
+      await s.page.evaluate(async ({ day, past }) => {
+        const pages = await caches.open('mp-pages');
+        await pages.put(past, await pages.match(new URL(`/?day=${day}`, location.href).href));
+      }, { day: s.days[0], past });
+      const { page } = s;
+      // Every page shown, with the days it offers, also one loaded again right away.
+      await page.addInitScript(() => document.addEventListener('DOMContentLoaded', () => {
+        sessionStorage.setItem('shown', `${sessionStorage.getItem('shown') || ''} ${document.body.dataset.date}/${document.body.dataset.savedDays || ''}`);
+      }));
+      await page.goto(`${t.site.url}/`);
+      await waitFor(page, async (past) => !(await (await caches.open('mp-pages')).match(past)), past);
+      const shown = await page.evaluate(() => sessionStorage.getItem('shown'));
+      assert.ok(shown.trim().startsWith(`${s.days[0]}/`) && !shown.includes('2000-01-03'), `shown: ${shown}`);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
   // iPhones in flight mode don't fail requests, they keep them waiting. Going offline while the
   // offline worker still saves the large photos must not keep the saved pages from working.
   test('going offline while photos are still being saved, the saved site still works', async () => {
