@@ -16,6 +16,9 @@
        sheet below). -->
   <link rel="manifest" href="/static/manifest.json?v={{.Version}}">
   <meta name="apple-mobile-web-app-title" content="Mensaplan">
+  <!-- The manifest alone opens the app full screen, but iOS is reported to show the launch
+       images below only for a page that declares itself a web app with this older tag. -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
   <!-- What the app shows while it starts, instead of a blank screen (see launchImages). -->
   {{- range .Launch}}
   <link rel="apple-touch-startup-image" href="/static/{{.Path}}?v={{$.Version}}" media="{{.Media}}">

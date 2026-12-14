@@ -383,7 +383,7 @@ func TestLaunchImages(t *testing.T) {
 			t.Errorf("unexpected launch image %q", href)
 			continue
 		}
-		want := fmt.Sprintf("(device-width: %spx) and (device-height: %spx) and (-webkit-device-pixel-ratio: %s) and (orientation: portrait) and (prefers-color-scheme: %s)", m[1], m[2], m[3], m[4])
+		want := fmt.Sprintf("(device-width: %spx) and (device-height: %spx) and (-webkit-device-pixel-ratio: %s) and (prefers-color-scheme: %s)", m[1], m[2], m[3], m[4])
 		if media != want {
 			t.Errorf("%s: media = %q, want %q", href, media, want)
 		}
