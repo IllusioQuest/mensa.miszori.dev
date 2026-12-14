@@ -44,7 +44,7 @@
   <script src="/static/app.js?v={{.Version}}" defer></script>
   <!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "0d012aaaaf8d433fa8ea607f2200131f"}'></script><!-- End Cloudflare Web Analytics -->
 </head>
-<body data-date="{{.Date}}" data-hash="{{.Hash}}" data-menus="{{.Menus}}" data-texts="{{.JSTexts}}">
+<body data-date="{{.Date}}" data-hash="{{.Hash}}" data-menus="{{.Menus}}" data-texts="{{.JSTexts}}"{{if .Stats}} data-stats="on"{{end}}>
 <svg width="0" height="0" class="icons" aria-hidden="true">
   <!-- Diet icons, drawn filled on a 16 grid: a leaf (vegan), the same leaf as an outline (vegetarian), a drumstick
        (meat) and a fish. -->
@@ -336,6 +336,19 @@
           <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="set-noFooter" data-setting="noFooter"></button>
         </div>
       </div>
+      {{- if .Stats}}
+      <!-- On unless turned off (data-default): see sendStats in app.js. -->
+      <div class="setting">
+        <div class="setting-head">
+          <h4 id="set-stats">{{call .B "setStats"}}</h4>
+          <!-- What is sent, and why, is in the privacy policy. -->
+          <div class="setting-end">
+            <a class="setting-link" href="https://miszori.dev/privacy/" lang="en">Privacy</a><a class="setting-link" href="https://miszori.dev/datenschutz/" lang="de">Datenschutz</a>
+            <button class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="set-stats" data-setting="stats" data-default="on"></button>
+          </div>
+        </div>
+      </div>
+      {{- end}}
     </section>
     <section class="setting-group">
       <h3 class="group-title">{{call .B "groupFeedback"}}</h3>

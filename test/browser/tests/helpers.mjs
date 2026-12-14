@@ -56,6 +56,7 @@ async function startSite() {
     photo: (day) => fetch(`${url}/__test/photo?day=${day}`, { method: 'POST' }).then((r) => r.text()),
     mode: (query = '') => fetch(`${url}/__test/mode?${query}`, { method: 'POST' }),
     log: () => fetch(`${url}/__test/log`).then((r) => r.json()),
+    stats: () => fetch(`${url}/__test/stats`).then((r) => r.json()),
   };
 }
 

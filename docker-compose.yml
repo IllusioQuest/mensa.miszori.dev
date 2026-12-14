@@ -20,6 +20,9 @@ services:
     build: .
     environment:
       DOMAIN: ${DOMAIN:-localhost} # for absolute links in link previews
+      CF_ACCESS_TEAM: ${CF_ACCESS_TEAM:-} # the admin page, see .env.example
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      STATS: ${STATS:-off} # anonymous usage reports, see .env.example
       GOMEMLIMIT: 1800MiB # free memory sooner when large photos near mem_limit
     volumes:
       - data:/data

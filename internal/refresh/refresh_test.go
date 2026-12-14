@@ -17,6 +17,7 @@ import (
 	"mensaplan/internal/catalog"
 	"mensaplan/internal/food2050"
 	"mensaplan/internal/menu"
+	"mensaplan/internal/monitor"
 )
 
 func TestNext(t *testing.T) {
@@ -134,6 +135,25 @@ func TestEmptyFood2050Page(t *testing.T) {
 	if len(store.On("2026-10-26")["full"].Lunch.Dishes) == 0 {
 		t.Error("the page with dishes was not stored")
 	}
+
+	// What the admin page gets about each page of the last refresh.
+	results := map[string]monitor.Page{}
+	for _, p := range r.run.Pages {
+		results[p.Canteen] = p
+	}
+	for canteen, want := range map[string]string{"full": monitor.PageOK, "empty": monitor.PageEmpty, "failing": monitor.PageFailed, "fixed": monitor.PageOK} {
+		if got := results[canteen]; got.Result != want || got.Meal != "lunch" {
+			t.Errorf("%s: page result %+v, want %s", canteen, got, want)
+		}
+	}
+	if err := results["failing"].Err; !strings.HasPrefix(err, "week 2026-10-26: ") || !strings.Contains(err, "unexpected request") {
+		t.Errorf("failing: error %q, want the first failed week and why", err)
+	}
+	// The detail pages were cached without a dish name, so they are read again, and this
+	// test's transport refuses them.
+	if n := r.details.failed.Load(); n == 0 {
+		t.Error("failed detail pages weren't counted")
+	}
 }
 
 // pages answers requests with the given bodies, by URL path, and counts the requests.
@@ -221,6 +241,10 @@ func TestDetailCache(t *testing.T) {
 	}
 	if n := transport.requests["/same"]; n != 0 {
 		t.Errorf("/same fetched %d times, want 0", n)
+	}
+	got := [3]int32{r.details.fetched.Load(), r.details.cached.Load(), r.details.failed.Load()}
+	if want := [3]int32{3, 1, 3}; got != want {
+		t.Errorf("detail pages fetched, cached, failed: %v, want %v", got, want)
 	}
 	if d, _ := store.CachedDetail(u("/swapped")); d.Dish != "Neu" || d.Prices.Student != 9 {
 		t.Errorf("/swapped cached as %+v", d)

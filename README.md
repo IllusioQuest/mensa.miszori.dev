@@ -34,8 +34,11 @@ database and no accounts. The code was written with AI under my direction.
 - **Any day, lunch or dinner.** The calendar button in the bottom right corner shows menus up to
   two weeks ahead. After 15:00 it switches to dinner on its own. A search bar can be turned on in
   the settings.
-- **No account, nothing sent.** Settings stay in your browser (localStorage) and never reach the
-  server: there are no cookies.
+- **No account, no cookies.** Settings stay in your browser (localStorage) and never reach the
+  server. With statistics on (`STATS=on`), the page sends one anonymous report a day saying which
+  features are on and roughly how many canteens and dishes are starred (never what is chosen,
+  such as which allergens or dishes), without any ID. A
+  setting turns it off, and it is never sent when the browser asks sites not to track.
 - **German and English, light and dark.** The language follows the browser until you pick one.
 
 ## Why Mensaplan Zürich
@@ -110,7 +113,7 @@ npm test   # CHROME_PATH=/path/to/chrome npm test, if Chrome isn't at /usr/bin/g
 Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄──────────── ETH menu API
                                      (Go, one binary) ◄──────────── app.food2050.ch (UZH and other ZFV canteens)
                                             │
-                                            └─ data/menus.json, data/photos/
+                                            └─ data/menus.json, data/photos/, data/monitor.json
 ```
 
 1. **Fetching.** On start, on every full hour and whenever a canteen opens for lunch or dinner,
@@ -139,6 +142,9 @@ Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄───�
 | `internal/food2050/` | Reads FOOD2050 weekly pages and dish pages (prices, photo, nutrition values) by decoding the Next.js data in them. |
 | `internal/refresh/` | Runs both sources on a timer and writes into the store. |
 | `internal/photos/` | Downloads, resizes and caches dish photos. It serves only photos of dishes on the menus. |
+| `internal/monitor/` | Counts requests (by kind of route, status and duration), memory and CPU per minute for 7 days, and daily totals for 90 days, saved in `data/monitor.json`. Keeps the latest warnings and errors in memory. Nothing about visitors. |
+| `internal/stats/` | Receives the anonymous usage reports (`POST /api/stats`) and checks them against the fixed list of fields. |
+| `internal/admin/` | The admin page (`/admin`): the check of the Cloudflare Access token, the page in the site's design, and its charts (`admin.js`, from `/admin/data.json`), which zoom and scroll. |
 | `internal/web/` | The web server: routes, all texts in English and German, the page template, and `static/` (CSS, JavaScript, fonts). |
 | `test/browser/` | Browser tests of `app.js` and `sw.js` in Chrome and WebKit, with Playwright, and the test site they run against. |
 | `docs/` | The demo GIF; `og-image.html`, the source of the image shown when a link to the site is shared; and `launch-image.html`, the source of the images an iPhone shows while the app added to the home screen starts (`npm run launch-images` in `test/browser`). |
@@ -153,6 +159,12 @@ refreshes in a row as `empty` (`canteen/meal`, e.g. `uzh-obere-mensa/lunch`): su
 most likely moved to a new address. Waiting for three refreshes (one to three hours) skips the
 few minutes in which FOOD2050 sometimes answers with empty weeks. It is public, so an outside uptime monitor can watch it too, and alert
 when it doesn't contain `"stale": []` (or `"empty": []`).
+
+`/admin` is the operator's page, behind a login (see [Admin page](#admin-page)): the server's
+load (requests, server errors, page time, memory and CPU over 24 hours or 7 days), every menu
+page's result over the last refreshes, photos whose download fails and why, totals per day for
+90 days, the anonymous usage statistics, and the latest warnings and errors. With `STATS=on`,
+`POST /api/stats` receives the page's daily usage report.
 
 ## Deploying
 
@@ -220,6 +232,28 @@ with a local certificate.
 | Variable | Default | |
 |----------|---------|--|
 | `DOMAIN` | `localhost` | The domain Caddy serves and gets the certificate for. Must match `MENSA_DOMAIN` in the proxy. |
+| `STATS` | `off` | `on`: the page sends its anonymous daily usage report, and the settings offer to turn it off. Turn it on once the privacy policy describes it. |
+| `CF_ACCESS_TEAM`, `CF_ACCESS_AUD` | (none) | The Cloudflare Access team and the AUD tag of the application guarding `/admin`. Without both, there is no admin page. |
+
+### Admin page
+
+`/admin` sits behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-apps/)
+(free for up to 50 users). Cloudflare asks for the login. The server also checks the token
+Cloudflare adds to each request it lets through, so `/admin` stays closed to anything that
+reaches the server another way.
+
+1. In Cloudflare Zero Trust, add a *self-hosted* application for `<DOMAIN>/admin` (the path
+   covers `/admin/...` too). Give it a policy that allows only your email address, logging in
+   by one-time code or GitHub.
+2. Copy the application's *Application Audience (AUD) tag*, and your team name (Zero Trust →
+   Settings → Custom pages: `<team>.cloudflareaccess.com`).
+3. Set `CF_ACCESS_TEAM` and `CF_ACCESS_AUD` in `.env` and run `docker compose up -d`. The log
+   says `admin page on, behind Cloudflare Access`.
+4. Check: `curl -i https://<DOMAIN>/admin` is redirected to the Cloudflare login, and the page
+   opens in a browser after logging in.
+
+For local development, `ADMIN_DEV=1 go run .` serves `/admin` without a login. That works only
+while `DOMAIN` is unset or `localhost`.
 
 ## Security
 
@@ -231,6 +265,11 @@ with a local certificate.
 - **No cookies, no settings on the server.** The page is the same for everyone; the language and
   all other settings are applied in the browser. There is nothing for the server to parse or
   store per visitor, and request headers are capped at 32 KB.
+- **Anonymous statistics only** (with `STATS=on`). `POST /api/stats` takes a report of at most
+  1 KB with a fixed set of fields and values (anything else is refused), only from the site's
+  own pages, and at most 2 a second overall. Each field, and the 10 minutes the report arrived
+  in, is added to the day's totals on its own, never in combination; nothing else about the
+  request is kept. Totals are kept for 90 days.
 - **No open photo proxy.** `/photos/` serves only photos of dishes on the menus, looked up by a
   hash. Anyone else's URLs, and paths that try to leave the cache folder, get a 404. Photos are
   downloaded only from ETH's and FOOD2050's image addresses, redirects included, so a broken
@@ -242,9 +281,15 @@ with a local certificate.
   only once, and resizing at the same time may use at most the memory of three of the largest
   photos (counting the resizer's buffers), so photos arriving
   together can't either. An image that makes a decoder crash fails only that photo.
+- **Admin page behind two locks.** `/admin` only shows data, and changes nothing. Cloudflare
+  Access asks for the login, and the server checks Access's signed token itself (RS256,
+  audience, issuer and expiry, against the team's published keys), so a request that gets
+  around Cloudflare is still refused. Without Access configured, the page doesn't exist. It is
+  never cached and asks search engines not to index it.
 - **No accounts, no personal data.** Nothing on the server can be changed from outside:
   refreshes run only on the timer. Responses from the sources are size-limited. The logs leave
-  out visitors' addresses and all request headers, so nothing personal is stored.
+  out visitors' addresses and all request headers, so nothing personal is stored. The same goes
+  for `data/monitor.json`: requests are counted by kind of route, status and duration only.
 - **Locked-down containers.** The image holds only the program (distroless, about 20 MB). Both
   containers run as unprivileged users on a read-only filesystem with a memory limit, without
   Linux capabilities (Caddy keeps only the one to listen on ports 80 and 443), and can't gain

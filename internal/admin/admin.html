@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Admin · Mensaplan Zürich</title>
+  <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+  <!-- The site's own stylesheet (colours, fonts, controls), then what only this page has. -->
+  <link rel="stylesheet" href="/static/app.css?v={{.StaticVersion}}">
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script src="/admin/admin.js"></script>
+</head>
+<body>
+<svg width="0" height="0" class="icons" aria-hidden="true">
+  <symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></symbol>
+  <symbol id="i-site" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
+  <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></symbol>
+  <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></symbol>
+</svg>
+
+<header class="topbar">
+  <div class="site-header">
+    <a class="brand" href="/admin">Mensaplan Zürich <span class="brand-tag">Admin</span></a>
+    <div class="header-actions">
+      <a class="icon-btn" href="/admin" aria-label="Reload" title="Reload"><svg><use href="#i-refresh"/></svg></a>
+      <a class="icon-btn" href="/" aria-label="Open the site" title="Open the site"><svg><use href="#i-site"/></svg></a>
+    </div>
+  </div>
+</header>
+
+<div class="container layout">
+  <nav class="side" aria-label="On this page">
+    <a class="side-part" href="#health">Health{{if .Problems}}<span class="dot critical" aria-hidden="true"></span><span class="sr-only"> (something needs a look)</span>{{end}}</a>
+    <a href="#h-status">Status</a>
+    <a href="#h-logs">Warnings and errors</a>
+    <a href="#h-refresh">Menu refreshes</a>
+    <a href="#h-photos">Photos</a>
+    <a href="#h-load">Server load</a>
+    <a href="#h-days">Last 14 days</a>
+    <a class="side-part" href="#usage">Usage</a>
+    <a href="#h-now">Last 24 hours</a>
+    <a href="#h-traffic">Browsers and requests</a>
+    <a href="#h-usage">Features and first visits</a>
+  </nav>
+<main class="admin">
+
+<div class="part" id="health" aria-labelledby="part-health" role="region">
+<header class="part-head">
+  <h1 id="part-health">Health{{if .Problems}} <span class="status closed">something needs a look</span>{{else}} <span class="status open">all fine</span>{{end}}</h1>
+  <p>Is the site working: menu refreshes, photos, errors and the server's load.</p>
+</header>
+
+<section class="block" aria-labelledby="h-status">
+  <h2 id="h-status">Status</h2>
+  <ul class="sources">
+    {{- range .Sources}}
+    <li><span class="status {{if .Stale}}closed{{else}}open{{end}}">{{.Name}}</span> <span class="muted">{{if .Stale}}stale: {{end}}last refresh {{.Updated}}</span></li>
+    {{- end}}
+  </ul>
+  {{if .Empty}}<p class="notice-line"><span class="status warn">Empty for 3 refreshes in a row</span> <span class="muted">check their URLs: {{range $i, $e := .Empty}}{{if $i}}, {{end}}{{$e}}{{end}}</span></p>{{end}}
+  <div class="tiles">
+    {{- range .Tiles}}
+    <div class="tile">
+      <div class="label">{{if .Status}}<span class="dot {{.Status}}" aria-hidden="true"></span>{{end}}{{.Label}}</div>
+      <div class="tile-value">{{.Value}}</div>
+      <div class="tile-note">{{.Note}}</div>
+    </div>
+    {{- end}}
+  </div>
+</section>
+
+<section class="block" aria-labelledby="h-logs">
+  <h2 id="h-logs">Latest warnings and errors</h2>
+  {{if .Logs}}
+  <div class="scroll">
+  <table class="data">
+    <caption>Since the last start, newest first (all of them: <code>docker compose logs mensaplan</code>)</caption>
+    <thead><tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Message</th></tr></thead>
+    <tbody>
+    {{- range .Logs}}
+      <tr><td class="num">{{.Time}}</td><td><span class="status {{.Status}}">{{.Level}}</span></td><td class="wrap">{{.Message}}{{if .Attrs}} <span class="mono muted">{{.Attrs}}</span>{{end}}</td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="empty"><span class="status open">None since the last start</span></p>{{end}}
+</section>
+
+<section class="block" aria-labelledby="h-refresh">
+  <h2 id="h-refresh">Menu refreshes</h2>
+  {{if .Grid.Columns}}
+  <div class="scroll">
+  <table class="grid">
+    <caption>Each menu page over the last {{len .Grid.Columns}} refreshes, oldest left. <span class="status open">ok</span> <span class="status warn">no dishes</span> <span class="status closed">failed</span> <span class="muted">(hover for the error)</span></caption>
+    <thead><tr><th scope="col">Page</th>{{range .Grid.Columns}}<th scope="col" class="run"><span>{{.}}</span></th>{{end}}</tr></thead>
+    <tbody>
+    {{- range .Grid.Rows}}
+      <tr><th scope="row">{{.Name}}</th>{{range .Cells}}<td class="cell {{.Class}}" title="{{.Title}}">{{.Symbol}}</td>{{end}}</tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  <div class="scroll">
+  <table class="data">
+    <caption>Latest refreshes</caption>
+    <thead><tr><th scope="col">Started</th><th scope="col" class="num">Took</th><th scope="col">ETH</th><th scope="col" class="num">Pages ok</th><th scope="col" class="num">empty</th><th scope="col" class="num">failed</th><th scope="col" class="num">Details read</th><th scope="col" class="num">cached</th><th scope="col" class="num">failed</th></tr></thead>
+    <tbody>
+    {{- range .Runs}}
+      <tr><td><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Start}}</td><td class="num">{{.Took}}</td><td class="wrap">{{.ETH}}{{if .Food2050}}; FOOD2050: {{.Food2050}}{{end}}</td><td class="num">{{.OK}}</td><td class="num">{{.Empty}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Fetched}}</td><td class="num">{{.Cached}}</td><td class="num">{{.DFailed}}</td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="empty">No refresh recorded yet.</p>{{end}}
+</section>
+
+<section class="block" aria-labelledby="h-photos">
+  <h2 id="h-photos">Photos</h2>
+  <p class="muted">{{.Photos.Files}} files in the cache ({{.Photos.Size}}) at the last refresh, two per photo.</p>
+  {{if .Photos.Failures}}
+  <div class="scroll">
+  <table class="data">
+    <caption>Photos on the menus whose last download failed (tried again after 5 minutes, when asked for)</caption>
+    <thead><tr><th scope="col">Key</th><th scope="col">When</th><th scope="col">Reason</th></tr></thead>
+    <tbody>
+    {{- range .Photos.Failures}}
+      <tr><td class="mono">{{.Key}}</td><td class="num">{{.When}}</td><td class="wrap">{{.Err}}</td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="empty"><span class="status open">No failing photos</span></p>{{end}}
+</section>
+
+<section class="block" aria-labelledby="h-load">
+  <h2 id="h-load">Server load</h2>
+  <div class="timeline" data-timeline="minutes" data-initial="1440" data-overview="requests">
+    <div class="tl-controls">
+      <div class="segmented" role="group" aria-label="Time range">
+        <button type="button" data-span="60">1 h</button>
+        <button type="button" data-span="360">6 h</button>
+        <button type="button" data-span="1440">24 h</button>
+        <button type="button" data-span="10080">7 d</button>
+      </div>
+      <button class="icon-btn" type="button" data-zoom="0.5" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-zoom-in"/></svg></button>
+      <button class="icon-btn" type="button" data-zoom="2" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-zoom-out"/></svg></button>
+      <p class="tl-info" aria-live="polite"></p>
+    </div>
+    <div class="overview" title="Drag to scroll through the last 7 days"></div>
+    <div class="charts">
+      <figure class="chart" data-chart="requests">
+        <figcaption><span class="chart-title">Requests</span> <span class="chart-note">without health checks and this page</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="Requests chart"></div>
+      </figure>
+      <figure class="chart" data-chart="errors">
+        <figcaption><span class="chart-title">Server errors</span> <span class="chart-note">5xx responses</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="Server errors chart"></div>
+      </figure>
+      <figure class="chart" data-chart="page">
+        <figcaption><span class="chart-title">Page time</span> <span class="chart-note">95th percentile</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="Page time chart"></div>
+      </figure>
+      <figure class="chart" data-chart="memory">
+        <figcaption><span class="chart-title">Memory</span> <span class="chart-note">the container's, highest</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="Memory chart"></div>
+      </figure>
+      <figure class="chart" data-chart="cpu">
+        <figcaption><span class="chart-title">CPU</span> <span class="chart-note">average, 100% = one core</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="CPU chart"></div>
+      </figure>
+    </div>
+    <p class="tl-help">Drag a chart sideways to scroll. Pinch, <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + scroll or double-click to zoom (<kbd>Shift</kbd> + double-click zooms out). Keys: <kbd>←</kbd> <kbd>→</kbd> <kbd>+</kbd> <kbd>−</kbd>. The charts update every minute.</p>
+    <noscript><p class="empty">The charts need JavaScript.</p></noscript>
+  </div>
+</section>
+
+<section class="block" aria-labelledby="h-days">
+  <h2 id="h-days">The last 14 days</h2>
+  {{if .Days}}
+  <div class="scroll">
+  <table class="data">
+    <caption>Totals per day, newest first</caption>
+    <thead><tr><th scope="col">Day</th><th scope="col" class="num">Requests</th><th scope="col" class="num">5xx</th><th scope="col" class="num">Refreshes</th><th scope="col" class="num">with failures</th><th scope="col" class="num">Photos saved</th><th scope="col" class="num">404</th><th scope="col" class="num">failed</th><th scope="col" class="num">logos</th><th scope="col" class="num">Usage reports</th></tr></thead>
+    <tbody>
+    {{- range .Days}}
+      <tr><td>{{.Date}}</td><td class="num">{{.Requests}}</td><td class="num">{{.Errors}}</td><td class="num">{{.Refreshes}}</td><td class="num">{{.RefreshFailures}}</td><td class="num">{{.PhotoDownloads}}</td><td class="num">{{.PhotoGone}}</td><td class="num">{{.PhotoFailures}}</td><td class="num">{{.PhotoLogos}}</td><td class="num">{{.Reports}}</td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{end}}
+</section>
+</div>
+
+<div class="part" id="usage" aria-labelledby="part-usage" role="region">
+<header class="part-head">
+  <h1 id="part-usage">Usage</h1>
+  <p>How the site is used, from the anonymous daily reports and the request counts.</p>
+</header>
+
+<section class="block" aria-labelledby="h-now">
+  <h2 id="h-now">Last 24 hours</h2>
+  <div class="tiles">
+    <div class="tile">
+      <div class="label">Browsers · last 24 h</div>
+      <div class="tile-value">{{.Usage.Day}}{{if .Usage.DayChange}} <span class="change">{{.Usage.DayChange}}</span>{{end}}</div>
+      <div class="tile-note">that sent their daily report{{if .Usage.DayChange}}; change against the 24 h before{{end}}</div>
+    </div>
+  </div>
+</section>
+
+<section class="block" aria-labelledby="h-traffic">
+  <h2 id="h-traffic">Browsers and requests</h2>
+  <div class="timeline" data-timeline="usage" data-initial="1008" data-overview="requests">
+    <div class="tl-controls">
+      <div class="segmented" role="group" aria-label="Time range">
+        <button type="button" data-span="144">24 h</button>
+        <button type="button" data-span="1008">7 d</button>
+        <button type="button" data-span="4320">30 d</button>
+        <button type="button" data-span="12960">90 d</button>
+      </div>
+      <button class="icon-btn" type="button" data-zoom="0.5" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-zoom-in"/></svg></button>
+      <button class="icon-btn" type="button" data-zoom="2" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-zoom-out"/></svg></button>
+      <p class="tl-info" aria-live="polite"></p>
+    </div>
+    <div class="overview" title="Drag to scroll through the last 90 days"></div>
+    <div class="charts">
+      <figure class="chart" data-chart="browsers">
+        <figcaption><span class="chart-title">Browsers</span> <span class="chart-note">by their first visit of the day: at least this many used the site</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="Browsers chart"></div>
+      </figure>
+      <figure class="chart" data-chart="usageRequests">
+        <figcaption><span class="chart-title">Requests</span> <span class="chart-note">without health checks and this page</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="Requests chart"></div>
+      </figure>
+    </div>
+    <p class="tl-help">Down to 10 minutes for the last 7 days; before that, whole days only.</p>
+  </div>
+</section>
+
+<section class="block" aria-labelledby="h-usage">
+  <h2 id="h-usage">Features and first visits</h2>
+  <p class="muted">Anonymous reports: one per browser and day, on its first visit, unless turned off in the settings (STATS=on). They say only which features are on. Each field, and the 10 minutes a report arrived in, is counted on its own.</p>
+  <div class="timeline" data-timeline="clock" data-initial="144">
+    <div class="tl-controls">
+      <button class="icon-btn" type="button" data-zoom="0.5" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-zoom-in"/></svg></button>
+      <button class="icon-btn" type="button" data-zoom="2" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-zoom-out"/></svg></button>
+      <p class="tl-info" aria-live="polite"></p>
+    </div>
+    <div class="charts one">
+      <figure class="chart" data-chart="firstOpen">
+        <figcaption><span class="chart-title">First visit of the day</span> <span class="chart-note">browsers by the time their daily report arrived, the last 7 days together</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="First visit of the day chart"></div>
+      </figure>
+    </div>
+  </div>
+  {{if .Usage.Shares}}
+  <div class="shares-layout">
+  <div class="scroll">
+  <table class="data shares">
+    <caption>The last 7 days: {{.Usage.Week}} reports, {{.Usage.PerDay}} a day{{if .Usage.Change}} <span class="change">{{.Usage.Change}}</span> <span class="muted">against the 7 days before</span>{{end}}</caption>
+    <thead><tr><th scope="col">Feature</th><th scope="col">Value</th><th scope="col" class="num">Share</th><th scope="col"><span class="sr-only">Bar</span></th><th scope="col" class="num">Reports</th>{{if .Usage.Change}}<th scope="col" class="num" title="The share's change against the 7 days before, in percentage points">Change</th>{{end}}</tr></thead>
+    <tbody>
+    {{- range .Usage.Shares}}
+      <tr{{if .Field}} class="first"{{end}} data-key="{{.Key}}" data-field="{{.Name}}" data-label="{{.Label}}" tabindex="0" title="Show {{.Label}} per day"><td>{{.Field}}</td><td>{{.Value}}</td><td class="num">{{.Percent}}</td><td>{{.Meter}}</td><td class="num">{{.Count}}</td>{{if .Change}}<td class="num change{{if .Flat}} flat{{end}}">{{.Change}}</td>{{end}}</tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  <div class="timeline shares-chart" data-timeline="days" data-source="features" data-initial="90">
+    <div class="tl-controls">
+      <div class="segmented" role="group" aria-label="Time range">
+        <button type="button" data-span="30">30 d</button>
+        <button type="button" data-span="90">90 d</button>
+      </div>
+      <button class="icon-btn" type="button" data-zoom="0.5" aria-label="Zoom in" title="Zoom in"><svg><use href="#i-zoom-in"/></svg></button>
+      <button class="icon-btn" type="button" data-zoom="2" aria-label="Zoom out" title="Zoom out"><svg><use href="#i-zoom-out"/></svg></button>
+      <p class="tl-info" aria-live="polite"></p>
+    </div>
+    <div class="charts one">
+      <figure class="chart" data-chart="feature">
+        <figcaption><span class="chart-title">Reports</span> <span class="chart-note">the share of each value, per day</span><span class="readout"></span></figcaption>
+        <div class="plot" tabindex="0" aria-label="Shares per day of the chosen feature"></div>
+        <ul class="legend" aria-live="polite"></ul>
+      </figure>
+    </div>
+    <p class="tl-help">Click a row of the table to show its feature; point at a day for its numbers.</p>
+  </div>
+  </div>
+  {{else}}<p class="empty">No reports in the last 7 days.</p>{{end}}
+</section>
+</div>
+<footer class="page-meta">Version {{.Release}} · up {{.Uptime}} · as of {{.Now}}</footer>
+</main>
+</div>
+</body>
+</html>

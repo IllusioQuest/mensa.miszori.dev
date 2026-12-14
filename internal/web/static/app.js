@@ -1,8 +1,9 @@
 // Mensaplan Zürich in the browser.
 //
 // The server renders the same page for everyone: every menu of the day, every text in English
-// and German. The visitor's settings never leave the browser; they live in localStorage
-// ("mp"), and this script:
+// and German. The visitor's settings live in localStorage ("mp"); the only thing that leaves
+// the browser is the anonymous daily usage report (see sendStats), which says which features
+// are on, never what is chosen in them. This script:
 //   1. applies them when the page loads (boot.js has already set language and theme): prices,
 //      filters, budget, favourite (or nearest) canteens first, starred dishes marked and first,
 //   2. filters instantly (search, lunch/dinner, and the diet, campus, allergen and "open now"
@@ -1596,13 +1597,19 @@
     apply();
   }
 
+  // Whether an on/off setting is on. Most are off until turned on; one marked
+  // data-default="on" (the usage reports) is on until turned off.
+  const switchOn = (group) => (group.dataset.default === 'on'
+    ? settings[group.dataset.setting] !== false
+    : settings[group.dataset.setting] === true);
+
   // Shows the saved settings in the sheet's buttons.
   function showSettingsSheet() {
     for (const group of dialog.querySelectorAll('[data-setting]')) {
       const key = group.dataset.setting;
       if (key === 'star') continue;
       if (group.matches('.switch')) {
-        group.setAttribute('aria-checked', String(settings[key] === true));
+        group.setAttribute('aria-checked', String(switchOn(group)));
         continue;
       }
       let value = key === 'lang' ? language() : settings[key];
@@ -1625,7 +1632,7 @@
       if (!button) return;
       if (group.matches('.switch')) {
         // An on/off setting.
-        settings[key] = settings[key] !== true;
+        settings[key] = !switchOn(group);
         group.setAttribute('aria-checked', String(settings[key]));
         saveSettings();
         (applySetting[key] || apply)();
@@ -2145,4 +2152,59 @@
   setInterval(() => { refreshStatus(); markCalendar(); showOtherDay(); }, 60 * 1000);
   if (settings.near === true) locate();
   keepOffline();
+  // The usage report goes out a few seconds after the menus are up, so it never holds
+  // anything up; a failure changes nothing (see sendStats).
+  const STATS_KEY = 'mp-stats'; // the day of the last report
+  const STATS_DELAY = 3000;
+  setTimeout(() => { try { sendStats(); } catch { /* no report today */ } }, STATS_DELAY);
+
+  // ---------- anonymous usage report ----------
+  //
+  // Once a day (Zurich time) per browser, the page tells the server which features are on, so
+  // the operator sees what is used. Only whether each is on, never its contents: whether
+  // allergens are hidden, not which (that would be health data); how many canteens and dishes
+  // are starred, in ranges, not which. No identifier is sent, and the server only adds the report to the day's totals
+  // (see internal/stats). It is sent only when the server asks for reports (data-stats), and
+  // never when the visitor turned the setting off, or the browser asks sites not to track
+  // (Global Privacy Control, Do Not Track). The day of the last report is kept in its own
+  // localStorage key, apart from the settings; without storage, no report is sent, so a
+  // browser that can't remember it never counts twice.
+
+  function sendStats() {
+    if (body.dataset.stats !== 'on' || settings.stats === false || offlineNow()) return;
+    if (navigator.globalPrivacyControl === true || navigator.doNotTrack === '1') return;
+    if (typeof navigator.sendBeacon !== 'function') return;
+    const today = zurichDate();
+    try {
+      if (localStorage.getItem(STATS_KEY) === today) return;
+      localStorage.setItem(STATS_KEY, today);
+    } catch {
+      return;
+    }
+    const yesNo = (on) => (on ? 'yes' : 'no');
+    // A count in ranges (Fields in internal/stats), never the exact number above 2.
+    const amount = (n) => (n <= 2 ? String(n) : n <= 5 ? '3-5' : n <= 10 ? '6-10' : '11+');
+    const report = {
+      v: 1,
+      app: yesNo(runsAsApp),
+      lang: language(),
+      theme: ['light', 'dark'].includes(settings.theme) ? settings.theme : 'system',
+      price: priceGroup(),
+      diet: ['vegetarian', 'vegan'].includes(settings.diet) ? settings.diet : 'all',
+      allergens: yesNo(settings.hide.length > 0),
+      campuses: yesNo(settings.campuses.length > 0),
+      favourites: amount(settings.fav.length),
+      stars: amount(settings.star.length),
+      near: yesNo(settings.near === true),
+      open: yesNo(settings.open === true),
+      budget: yesNo(hasBudget()),
+      search: yesNo(settings.search === true),
+      openAll: yesNo(settings.openAll === true),
+      noFooter: yesNo(settings.noFooter === true),
+    };
+    const sent = navigator.sendBeacon('/api/stats', new Blob([JSON.stringify(report)], { type: 'application/json' }));
+    if (!sent) {
+      try { localStorage.removeItem(STATS_KEY); } catch { /* tried again tomorrow */ }
+    }
+  }
 })();

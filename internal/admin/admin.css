@@ -1,0 +1,215 @@
+/* The admin page, on top of the site's own stylesheet (app.css): its colours (light and dark,
+   following the theme set on the site), fonts, top bar, buttons and status dots. Charts are
+   black on white (white on black), like the site; red only for server errors. Green, orange
+   and red otherwise mean ok, warning and failed, always with a word or symbol beside them. */
+
+.brand-tag {
+  margin-left: 0.35em; font-family: var(--font-mono); font-size: 0.68rem; font-weight: 400;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-sub); vertical-align: 0.3em;
+}
+.admin { padding-bottom: 48px; }
+a.icon-btn { color: var(--text); }
+.block h2 { scroll-margin-top: 110px; } /* clear of the top bar and the row of links */
+@media (min-width: 1000px) { .block h2 { scroll-margin-top: 72px; } }
+/* The version and time at the bottom of the page. */
+.page-meta { font-size: 0.8rem; color: var(--text-sub); margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); }
+.muted { color: var(--text-sub); }
+.mono { font-family: var(--font-mono); font-size: 0.75rem; }
+code, kbd { font-family: var(--font-mono); font-size: 0.85em; }
+kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radius-xs); }
+
+/* The page: a sidebar of its sections on the left, sticky under the top bar, with the one
+   in view marked (admin.js). On narrow screens it is a row of links under the top bar,
+   scrolling sideways. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); }
+.side {
+  position: sticky; top: 56px; z-index: 4; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
+  margin: 0 calc(-1 * var(--gutter)); padding: 6px var(--gutter); background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+.side::-webkit-scrollbar { display: none; }
+.side a {
+  flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: var(--radius-pill);
+  color: var(--text-sub); font-size: 0.85rem; font-weight: 600; text-decoration: none; white-space: nowrap;
+  transition: var(--transition);
+}
+.side a:hover { color: var(--text); }
+.side a[aria-current='location'] { background: var(--pill-bg); color: var(--text); }
+.side .side-part { color: var(--text); font-weight: 700; }
+.side .dot { margin: 0; }
+@media (min-width: 1000px) {
+  .layout { grid-template-columns: 200px minmax(0, 1fr); column-gap: 40px; }
+  .side {
+    flex-direction: column; align-self: start; top: 64px; max-height: calc(100vh - 80px); overflow: auto;
+    margin: 8px 0 0; padding: 0; border-bottom: 0; background: none;
+  }
+  .side a { padding: 5px 12px; border-radius: var(--radius-sm); }
+  .side .side-part { margin-top: 14px; font-size: 0.72rem; font-family: var(--font-mono); font-weight: 400; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-sub); }
+  .side .side-part:first-child { margin-top: 0; }
+}
+
+/* The two parts, Health and Usage: each opens with a heavy rule and a large heading. */
+.part { padding-top: 8px; }
+.part + .part { margin-top: 40px; }
+.part-head { border-top: 3px solid var(--text); padding: 14px 0 4px; }
+.part:first-child .part-head { border-top: 0; padding-top: 0; } /* the page starts with Health: nothing to set it apart from */
+.part-head h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.035em; line-height: 1.15; scroll-margin-top: 120px; }
+.part-head h1 .status { font-size: 0.85rem; letter-spacing: 0; vertical-align: 0.35em; margin-left: 8px; }
+.part-head p { color: var(--text-sub); font-size: 0.9rem; margin-top: 4px; }
+.part { scroll-margin-top: 110px; }
+@media (min-width: 1000px) { .part { scroll-margin-top: 64px; } }
+.part-head + .block { border-top: 0; }
+
+/* Sections are set apart by space and a hairline, like the canteens and dishes. */
+.block { padding: 24px 0 8px; border-top: 1px solid var(--line); }
+.block h2 { font-size: 1.15rem; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; margin-bottom: 12px; }
+.block > p { margin-bottom: 12px; font-size: 0.9rem; }
+.empty { color: var(--text-sub); font-size: 0.9rem; margin: 4px 0 12px; }
+
+/* A label in the style of a dish's station ("STREET"). */
+.label {
+  font-family: var(--font-mono); font-size: 0.68rem; font-weight: 400; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--text-sub); white-space: nowrap;
+}
+
+/* Status: app.css has the green (.status.open) and red (.status.closed) dots of a canteen's
+   opening hours; here also orange, and the same as plain dots. */
+.status.warn::before, .status.warning::before { background: var(--orange-mark); }
+.status.critical::before { background: var(--red-mark); }
+.status.warning, .status.critical { color: var(--text); }
+.dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+.dot.good { background: var(--green-mark); }
+.dot.warning { background: var(--orange-mark); }
+.dot.critical { background: var(--red-mark); }
+
+.sources { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 0.85rem; margin-bottom: 8px; }
+.sources .status { font-size: 0.85rem; color: var(--text); }
+.notice-line { font-size: 0.85rem; }
+
+/* Headline numbers */
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 16px 0 8px; }
+.tile { background: var(--pill-bg); border-radius: var(--radius-md); padding: 12px 14px; }
+.tile-value { font-size: 1.6rem; font-weight: 700; letter-spacing: -0.03em; line-height: 1.2; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+.tile-note { font-size: 0.75rem; color: var(--text-sub); line-height: 1.35; }
+
+/* ---------- Charts (drawn by admin.js) ---------- */
+/* Above the charts: the range (a segmented control like the settings'), zoom, and what is
+   shown. Then the overview of all the data with the shown window, and the charts. */
+.tl-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.tl-controls .segmented button { cursor: pointer; }
+.tl-info { flex: 1 1 220px; font-size: 0.8rem; color: var(--text-sub); text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .tl-info { text-align: left; } }
+.tl-help { font-size: 0.75rem; color: var(--text-sub); margin: 4px 0 16px; }
+
+.overview { height: 40px; margin-bottom: 8px; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; }
+.overview svg { display: block; }
+.overview .ov-bar { fill: var(--text-sub); }
+.overview .ov-shade { fill: var(--bg); opacity: 0.55; }
+.overview .ov-window { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.overview .ov-track { fill: var(--track); }
+
+.charts { display: grid; gap: 4px 48px; }
+@media (min-width: 1100px) { .charts:not(.one) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.chart { margin: 0 0 12px; min-width: 0; }
+.chart figcaption { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 8px; font-size: 0.85rem; margin-bottom: 2px; }
+.chart-title { font-weight: 700; letter-spacing: -0.01em; }
+.chart-note { color: var(--text-sub); font-size: 0.8rem; }
+.readout { margin-left: auto; font-size: 0.8rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.readout .when { font-weight: 400; color: var(--text-sub); margin-right: 6px; }
+
+/* Dragging a chart scrolls it sideways; the page still scrolls up and down. */
+.plot { height: 180px; touch-action: pan-y; cursor: grab; user-select: none; -webkit-user-select: none; border-radius: var(--radius-xs); }
+.plot.dragging, .overview.dragging { cursor: grabbing; }
+.plot:focus-visible { outline-offset: 2px; }
+.plot svg { display: block; overflow: visible; }
+.plot text { fill: var(--text-sub); font-family: var(--font-sans); font-size: 11px; font-variant-numeric: tabular-nums; }
+.plot .grid { stroke: var(--line); stroke-width: 1; }
+.plot .axis { stroke: var(--border); stroke-width: 1; }
+.plot .bar { fill: var(--text); }
+.plot .bar.critical { fill: var(--red-mark); }
+.plot .line { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.plot .point { fill: var(--text); }
+/* The day's quarters, behind the data and grey, so they don't read as data: midnight a thin
+   solid line, 06:00 light dashes, noon bolder dashes, 18:00 plain dashes. */
+.plot .day-line { stroke: var(--border); stroke-width: 1; }
+.plot .day-line.h6 { stroke-dasharray: 2 4; opacity: 0.7; }
+.plot .day-line.h12 { stroke-width: 1.75; stroke-dasharray: 5 3; }
+.plot .day-line.h18 { stroke-dasharray: 4 4; }
+.plot .cross { stroke: var(--text-sub); stroke-width: 1; stroke-dasharray: 3 3; }
+.plot .marker { fill: var(--text); stroke: var(--bg); stroke-width: 2; }
+.plot .hovering .bar { opacity: 0.35; }
+.plot .hovering .bar.on { opacity: 1; }
+.plot .hint { fill: var(--text-sub); font-size: 12px; }
+
+/* ---------- Tables ---------- */
+.scroll { overflow-x: auto; margin-bottom: 16px; }
+table { border-collapse: collapse; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+table.data { width: 100%; }
+caption { text-align: left; color: var(--text-sub); font-size: 0.8rem; padding-bottom: 6px; }
+th, td { padding: 6px 10px 6px 0; text-align: left; white-space: nowrap; vertical-align: top; }
+thead th {
+  font-family: var(--font-mono); font-size: 0.68rem; font-weight: 400; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--text-sub); padding-bottom: 4px;
+}
+tbody td, tbody th { border-top: 1px solid var(--line); }
+.num { text-align: right; }
+td.wrap { white-space: normal; word-break: break-word; min-width: 240px; }
+caption .status { font-size: 0.8rem; margin-left: 8px; }
+
+/* Usage shares: a feature's values in one group, without lines between them. A change is
+   plain text with its sign: more or less use of a feature is neither good nor bad. */
+.change { font-weight: 600; color: var(--text); padding-left: 12px; }
+.change.flat { font-weight: 400; color: var(--text-sub); }
+.tile-value .change { font-size: 1rem; padding-left: 4px; letter-spacing: 0; }
+table.shares { width: auto; }
+table.shares tr:not(.first) td { border-top: 0; }
+.meter { display: block; margin-top: 5px; }
+/* Each row picks what the chart beside the table shows (admin.js); the chosen one is marked. */
+table.shares tr[data-key] { cursor: pointer; }
+table.shares tr[data-key]:hover td { background: var(--pill-bg); }
+table.shares tr[data-key][aria-current] td { background: var(--pill-bg); }
+table.shares tr[data-key][aria-current] td:first-child { box-shadow: inset 3px 0 0 var(--text); }
+table.shares tr[data-key] td:first-child { padding-left: 10px; }
+table.shares tr[data-key]:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+/* The colours of a split bar's parts: the categorical palette checked with the dataviz
+   validator on the site's white and black, in order. Each part is also named in the legend
+   beside its numbers, as some light-mode colours are pale against white. */
+:root { --cat-0: #257de0; --cat-1: #f47230; --cat-2: #00b894; --cat-3: #f2a600; --cat-4: #ee7fac; --cat-5: #008a17; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) { --cat-0: #338ced; --cat-1: #e76624; --cat-2: #00a888; --cat-3: #d28e05; --cat-4: #e24d8b; --cat-5: #0aac23; }
+}
+:root[data-theme='dark'] { --cat-0: #338ced; --cat-1: #e76624; --cat-2: #00a888; --cat-3: #d28e05; --cat-4: #e24d8b; --cat-5: #0aac23; }
+.seg.s0 { fill: var(--cat-0); }
+.seg.s1 { fill: var(--cat-1); }
+.seg.s2 { fill: var(--cat-2); }
+.seg.s3 { fill: var(--cat-3); }
+.seg.s4 { fill: var(--cat-4); }
+.seg.s5 { fill: var(--cat-5); }
+.plot .hovering .seg { opacity: 0.5; }
+.plot .hovering .seg.on { opacity: 1; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.8rem; margin-top: 6px; font-variant-numeric: tabular-nums; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend-num { font-weight: 600; }
+.swatch { flex-shrink: 0; }
+
+/* The table and, beside it in the space left, the chart, which stays in view while the long
+   table scrolls by. On narrower screens the chart comes first. */
+.shares-layout { display: grid; gap: 8px 40px; grid-template-columns: minmax(0, 1fr); }
+.shares-chart { order: -1; scroll-margin-top: 110px; }
+@media (min-width: 1100px) {
+  .shares-layout { grid-template-columns: auto minmax(0, 1fr); }
+  .shares-chart { order: 0; position: sticky; top: 72px; align-self: start; }
+}
+.meter .track { fill: var(--track); }
+.meter .bar { fill: var(--text); }
+
+/* The grid of menu pages × refreshes */
+table.grid th[scope="row"] { font-weight: 400; padding-right: 12px; border-top: 0; }
+table.grid th.run { padding: 0 1px; height: 64px; vertical-align: bottom; }
+table.grid th.run span { display: block; writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: 0.02em; }
+table.grid td { border-top: 0; }
+.cell { width: 18px; min-width: 18px; height: 20px; padding: 0; border: 2px solid var(--bg); border-radius: 6px; text-align: center; font-size: 11px; font-weight: 700; line-height: 16px; }
+.cell.good { background: var(--green-mark); }
+.cell.warning { background: var(--orange-mark); color: #000000; }
+.cell.critical { background: var(--red-mark); color: #ffffff; }
+.cell.none { background: var(--track); }

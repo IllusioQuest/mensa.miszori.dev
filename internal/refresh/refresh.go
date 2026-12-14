@@ -16,12 +16,14 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mensaplan/internal/catalog"
 	"mensaplan/internal/eth"
 	"mensaplan/internal/food2050"
 	"mensaplan/internal/menu"
+	"mensaplan/internal/monitor"
 	"mensaplan/internal/photos"
 )
 
@@ -31,11 +33,17 @@ type Refresher struct {
 	Store    *menu.Store
 	ETH      *eth.Client
 	Food2050 *food2050.Client
-	Photos   *photos.Handler // optional: its cached photos are pruned after each refresh
-	Zone     *time.Location  // Europe/Zurich
+	Photos   *photos.Handler  // optional: its cached photos are pruned after each refresh
+	Monitor  *monitor.Monitor // optional: gets a summary of each refresh, for the admin page
+	Zone     *time.Location   // Europe/Zurich
 	Log      *slog.Logger
 
 	emptyRuns map[string]int // "canteen/meal" -> refreshes in a row its FOOD2050 page had no dishes
+
+	// The refresh running now, for Monitor. Only Once and what it calls write run; the detail
+	// pages are read concurrently, so they are counted atomically.
+	run     monitor.Run
+	details struct{ fetched, cached, failed atomic.Int32 }
 }
 
 // emptyAfter is how many refreshes in a row a FOOD2050 page must load without dishes before
@@ -91,6 +99,10 @@ func (r *Refresher) Once(ctx context.Context) {
 	lastDay := monday.AddDate(0, 0, 7*weeks-1)
 
 	started := time.Now()
+	r.run = monitor.Run{Start: started}
+	r.details.fetched.Store(0)
+	r.details.cached.Store(0)
+	r.details.failed.Store(0)
 	r.refreshETH(ctx, monday, lastDay)
 	r.refreshFood2050(ctx, monday)
 
@@ -106,6 +118,15 @@ func (r *Refresher) Once(ctx context.Context) {
 		}
 	}
 	r.Log.Info("refresh done", "took", time.Since(started).Round(time.Millisecond), "days", len(r.Store.Dates()))
+	// A refresh cut short by shutting down would only show failures that aren't real.
+	if r.Monitor != nil && ctx.Err() == nil {
+		run := r.run
+		run.Took = time.Since(started)
+		run.DetailsFetched = int(r.details.fetched.Load())
+		run.DetailsCached = int(r.details.cached.Load())
+		run.DetailsFailed = int(r.details.failed.Load())
+		r.Monitor.RecordRun(run)
+	}
 }
 
 // refreshETH fetches every ETH canteen in one go (the API returns all facilities at once).
@@ -116,6 +137,7 @@ func (r *Refresher) refreshETH(ctx context.Context, from, to time.Time) {
 	}
 	if err != nil {
 		r.Log.Warn("ETH refresh failed, keeping previous menus", "err", err)
+		r.run.ETH = err.Error()
 		return
 	}
 	for _, c := range r.Catalog.Canteens {
@@ -136,9 +158,9 @@ func (r *Refresher) refreshFood2050(ctx context.Context, monday time.Time) {
 	}
 	var results []result
 	failures, dishes := 0, 0
-	type emptyPage struct{ canteen, meal, url string }
 	var empty []emptyPage
-	unsure := map[string]bool{} // canteens whose pages didn't all load: emptiness unknown
+	unsure := map[string]bool{}    // canteens whose pages didn't all load: emptiness unknown
+	problem := map[string]string{} // canteen -> its first failed week, for Monitor
 	for _, c := range r.Catalog.Canteens {
 		loaded := 0                 // weeks whose pages all loaded
 		perPage := map[string]int{} // page URL -> dishes in those weeks
@@ -148,11 +170,17 @@ func (r *Refresher) refreshFood2050(ctx context.Context, monday time.Time) {
 			if err != nil {
 				failures++
 				r.Log.Warn("FOOD2050 refresh failed, keeping previous menus", "canteen", c.ID, "week", weekStart.Format(time.DateOnly), "err", err)
+				if problem[c.ID] == "" {
+					problem[c.ID] = "week " + weekStart.Format(time.DateOnly) + ": " + err.Error()
+				}
 				continue
 			}
 			if page := r.suddenlyEmpty(c, weekStart, pageDishes); page != nil {
 				failures++
 				r.Log.Warn("FOOD2050 page suddenly has no dishes, keeping previous menus", "canteen", c.ID, "meal", page.Meal, "week", weekStart.Format(time.DateOnly), "url", page.URL)
+				if problem[c.ID] == "" {
+					problem[c.ID] = "week " + weekStart.Format(time.DateOnly) + ": " + page.Meal + " page suddenly has no dishes"
+				}
 				continue
 			}
 			if days != nil {
@@ -178,8 +206,10 @@ func (r *Refresher) refreshFood2050(ctx context.Context, monday time.Time) {
 			}
 		}
 	}
+	r.run.Pages = pageResults(r.Catalog, problem, empty)
 	if len(results) > 0 && dishes == 0 {
 		r.Log.Warn("FOOD2050 refresh failed, keeping previous menus", "err", "no menus at all")
+		r.run.Food2050 = "no menus at all"
 		return
 	}
 	// Empty pages are logged at once, and listed by /healthz once they have been empty for
@@ -215,6 +245,32 @@ func (r *Refresher) refreshFood2050(ctx context.Context, monday time.Time) {
 	if failures == 0 {
 		r.Store.MarkUpdated("food2050", time.Now())
 	}
+}
+
+// emptyPage is a FOOD2050 page that loaded without dishes in any week.
+type emptyPage struct{ canteen, meal, url string }
+
+// pageResults lists how each FOOD2050 page did, for Monitor: failed if any week of its canteen
+// failed (with the first error), empty if it had no dishes in any week, else ok.
+func pageResults(cat *catalog.Catalog, problem map[string]string, empty []emptyPage) []monitor.Page {
+	isEmpty := map[string]bool{}
+	for _, e := range empty {
+		isEmpty[e.canteen+"/"+e.meal] = true
+	}
+	var pages []monitor.Page
+	for _, c := range cat.Canteens {
+		for _, page := range c.Food2050 {
+			p := monitor.Page{Canteen: c.ID, Meal: page.Meal, Result: monitor.PageOK}
+			switch {
+			case problem[c.ID] != "":
+				p.Result, p.Err = monitor.PageFailed, problem[c.ID]
+			case isEmpty[c.ID+"/"+page.Meal]:
+				p.Result = monitor.PageEmpty
+			}
+			pages = append(pages, p)
+		}
+	}
+	return pages
 }
 
 // suddenlyEmpty returns the first of a canteen's pages that has no dishes in the week starting
@@ -302,6 +358,7 @@ func (r *Refresher) addDetails(ctx context.Context, items map[string][]food2050.
 			cached, ok := r.Store.CachedDetail(it.DetailURL)
 			if ok && cached.Dish == name && !cached.Recheck && date != today && date != tomorrow {
 				it.Dish.Prices, it.Dish.Photo, it.Dish.Nutrition = cached.Prices, cached.Photo, cached.Nutrition
+				r.details.cached.Add(1)
 				continue
 			}
 			// After a failure, use what was cached for this dish. Entries cached before
@@ -314,12 +371,14 @@ func (r *Refresher) addDetails(ctx context.Context, items map[string][]food2050.
 				defer func() { <-slots }()
 				d, err := r.Food2050.Detail(ctx, it.DetailURL)
 				if err != nil {
+					r.details.failed.Add(1)
 					r.Log.Debug("detail page failed", "url", it.DetailURL, "err", err)
 					if fallback {
 						it.Dish.Prices, it.Dish.Photo, it.Dish.Nutrition = cached.Prices, cached.Photo, cached.Nutrition
 					}
 					return
 				}
+				r.details.fetched.Add(1)
 				it.Dish.Prices, it.Dish.Photo, it.Dish.Nutrition = d.Prices, d.Photo, d.Nutrition
 				if d.Prices != (menu.Prices{}) {
 					d.Dish = name

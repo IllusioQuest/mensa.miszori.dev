@@ -414,6 +414,53 @@ func TestGonePhoto(t *testing.T) {
 	}
 }
 
+// Each download is counted once by its outcome, and photos that fail are listed by Status
+// with the reason, while they are on the menus.
+func TestCountAndStatus(t *testing.T) {
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok":
+			_ = jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 600, 400)), nil)
+		case "/deleted":
+			http.NotFound(w, r)
+		default:
+			http.Error(w, "down", http.StatusInternalServerError)
+		}
+	}))
+	defer source.Close()
+	onMenu := map[string]bool{"aa": true, "bb": true, "cc": true}
+	var counted []string
+	h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL},
+		Lookup: func(key string) (string, bool) { return "", onMenu[key] },
+		Count:  func(outcome string) { counted = append(counted, outcome) }}
+	_ = h.fetchOnce(source.URL+"/ok", "aa")
+	_ = h.fetchOnce(source.URL+"/ok", "aa") // already saved: no download
+	_ = h.fetchOnce(source.URL+"/deleted", "bb")
+	_ = h.fetchOnce(source.URL+"/down", "cc")
+	_ = h.fetchOnce(source.URL+"/down", "cc") // tried again too soon: no download
+	if want := []string{"downloaded", "gone", "failed"}; !slices.Equal(counted, want) {
+		t.Errorf("counted %q, want %q", counted, want)
+	}
+
+	if _, err := h.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	s := h.Status()
+	if s.Files != 2 || s.Bytes == 0 {
+		t.Errorf("cache: %d files, %d bytes; want the thumbnail and the large photo", s.Files, s.Bytes)
+	}
+	if len(s.Failures) != 2 || s.Failures[0].Key != "cc" || !strings.Contains(s.Failures[0].Err, "500") || s.Failures[1].URL != source.URL+"/deleted" {
+		t.Errorf("failures %+v, want cc (newest, 500) and bb", s.Failures)
+	}
+	delete(onMenu, "bb")
+	if _, err := h.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	if s := h.Status(); len(s.Failures) != 1 || s.Failures[0].Key != "cc" {
+		t.Errorf("failures after bb left the menus: %+v", s.Failures)
+	}
+}
+
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func photoRequest(file string) *http.Request {

@@ -504,6 +504,10 @@ dialog.sheet:focus { outline: none; }
    and only then may the heading wrap. */
 .setting-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 30px; }
 .setting-head h4 { white-space: nowrap; }
+/* A link beside a switch (the privacy policy, beside the statistics switch). */
+.setting-end { display: flex; align-items: center; gap: 14px; }
+.setting-link { font-size: 0.82rem; color: var(--text-sub); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.setting-link:hover { color: var(--text); }
 .setting-head .select-wrap { display: none; }
 .setting-head.compact h4 { white-space: normal; }
 .setting-head.compact .segmented { display: none; }

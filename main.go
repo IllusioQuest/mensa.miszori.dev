@@ -8,6 +8,8 @@
 //	refresh   asks both sources for new menus every hour and when canteens open
 //	menu      the menu data model and the store that keeps it (saved as data/menus.json)
 //	photos    shrinks and caches dish photos
+//	monitor   counts requests, load, refreshes and photo downloads for the admin page
+//	          (saved as data/monitor.json)
 //	web       the website itself
 //
 // Configuration comes from environment variables, all optional:
@@ -16,6 +18,14 @@
 //	DATA_DIR      where menus and photo thumbnails are kept (default "./data")
 //	DOMAIN        the public domain, e.g. "mensa.miszori.dev", for absolute links in link
 //	              previews (default: the address of each request)
+//	CF_ACCESS_TEAM, CF_ACCESS_AUD
+//	              the Cloudflare Access team ("myteam") and the Audience tag of the application
+//	              that guards /admin. Without both, there is no admin page.
+//	ADMIN_DEV     "1" serves /admin without any login, for local development; only when
+//	              DOMAIN is unset or "localhost"
+//	STATS         "on" makes the page send its anonymous daily usage report (see package
+//	              stats) and offer the setting to turn it off. Off by default: turn it on
+//	              once the privacy policy describes it.
 //
 // The release version is in the file VERSION (e.g. "1.0.0"), embedded at build time; each
 // release is tagged with it on GitHub (v1.0.0). It is logged at start and shown by /healthz.
@@ -40,12 +50,15 @@ import (
 	"time"
 	_ "time/tzdata" // include the time zone database, so Europe/Zurich works in any container
 
+	"mensaplan/internal/admin"
 	"mensaplan/internal/catalog"
 	"mensaplan/internal/eth"
 	"mensaplan/internal/food2050"
 	"mensaplan/internal/menu"
+	"mensaplan/internal/monitor"
 	"mensaplan/internal/photos"
 	"mensaplan/internal/refresh"
+	"mensaplan/internal/stats"
 	"mensaplan/internal/web"
 )
 
@@ -60,14 +73,16 @@ func main() {
 		}
 		return
 	}
-	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	if err := run(log); err != nil {
+	// The latest warnings and errors are also kept in memory, for the admin page.
+	logs := monitor.NewLogRing(slog.NewTextHandler(os.Stderr, nil))
+	log := slog.New(logs)
+	if err := run(log, logs); err != nil {
 		log.Error("stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
+func run(log *slog.Logger, logs *monitor.LogRing) error {
 	addr := env("ADDR", ":8080")
 	dataDir := env("DATA_DIR", "./data")
 	zurich, err := time.LoadLocation("Europe/Zurich")
@@ -86,6 +101,15 @@ func run(log *slog.Logger) error {
 		log.Error("menus.json could not be read: moved it aside and started without menus", "moved", moved)
 	}
 
+	mon, err := monitor.Open(filepath.Join(dataDir, "monitor.json"), zurich)
+	if err != nil {
+		return err
+	}
+	mon.Log, mon.Logs = log, logs
+	if moved := mon.Moved(); moved != "" {
+		log.Error("monitor.json could not be read: moved it aside and started without history", "moved", moved)
+	}
+
 	client := &http.Client{Timeout: 30 * time.Second}
 	ethClient := eth.New(client, eth.BaseURL)
 
@@ -99,17 +123,23 @@ func run(log *slog.Logger) error {
 		LogoSources: []string{eth.BaseURL + "/images/"},
 		Log:         log,
 		Gone:        store.ForgetPhoto,
+		Count:       mon.CountPhoto,
 	}
 
 	// Menus are refreshed in the background; the site serves what the store has meanwhile.
 	refresher := &refresh.Refresher{
 		Catalog: cat, Store: store, Zone: zurich, Log: log,
-		ETH: ethClient, Food2050: food2050.New(client), Photos: photoHandler,
+		ETH: ethClient, Food2050: food2050.New(client), Photos: photoHandler, Monitor: mon,
 	}
 	refreshDone := make(chan struct{})
 	go func() {
 		refresher.Run(ctx)
 		close(refreshDone)
+	}()
+	monitorDone := make(chan struct{})
+	go func() {
+		mon.Run(ctx) // saves its data once more when ctx is cancelled
+		close(monitorDone)
 	}()
 
 	site := &web.Server{
@@ -118,8 +148,16 @@ func run(log *slog.Logger) error {
 		// Menus count as stale after six missed hourly refreshes.
 		StaleAfter: 6 * time.Hour,
 	}
+	if os.Getenv("STATS") == "on" {
+		site.Stats = &stats.Handler{Count: mon.CountUsage}
+		log.Info("anonymous usage reports on")
+	}
+	site.Admin = adminPage(log, client, &admin.Page{
+		Monitor: mon, Photos: photoHandler, Store: store, Catalog: cat, Zone: zurich,
+		Release: site.Release, StaticVersion: site.StaticVersion(), StaleAfter: site.StaleAfter, Log: log,
+	})
 	server := &http.Server{
-		Addr: addr, Handler: site.Handler(),
+		Addr: addr, Handler: mon.Middleware(site.Handler()),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      60 * time.Second, // a photo's first request downloads it (up to 30s)
@@ -150,7 +188,27 @@ func run(log *slog.Logger) error {
 	case <-time.After(3 * time.Second):
 		log.Warn("refresh still running at shutdown")
 	}
+	<-monitorDone
 	log.Info("stopped")
+	return nil
+}
+
+// adminPage returns the admin page behind Cloudflare Access when that is configured, without
+// any login for local development (ADMIN_DEV=1 on localhost), or nil: no admin page.
+func adminPage(log *slog.Logger, client *http.Client, page *admin.Page) http.Handler {
+	team, aud := os.Getenv("CF_ACCESS_TEAM"), os.Getenv("CF_ACCESS_AUD")
+	domain := os.Getenv("DOMAIN")
+	switch {
+	case team != "" && aud != "":
+		page.Access = admin.NewAccess(team, aud, client)
+		log.Info("admin page on, behind Cloudflare Access", "team", page.Access.TeamDomain)
+		return page
+	case os.Getenv("ADMIN_DEV") == "1" && (domain == "" || domain == "localhost"):
+		log.Warn("admin page on WITHOUT login (ADMIN_DEV=1), for local development only")
+		return page
+	case team != "" || aud != "":
+		log.Error("admin page off: set both CF_ACCESS_TEAM and CF_ACCESS_AUD")
+	}
 	return nil
 }
 

@@ -48,6 +48,11 @@ type Server struct {
 	Domain string
 	// Release is the version from the VERSION file, e.g. "1.0.0", shown by /healthz.
 	Release string
+	// Admin, if set, serves /admin and /admin/... (see package admin).
+	Admin http.Handler
+	// Stats, if set, receives the anonymous usage reports at POST /api/stats (see package
+	// stats). Only then does the page send them and offer the setting to turn them off.
+	Stats http.Handler
 
 	page    *template.Template
 	version string        // changes whenever a static file changes; see staticVersion
@@ -89,6 +94,13 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /photos/{file}", s.Photos)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("GET /api/days", s.dayHashes)
+	if s.Stats != nil {
+		mux.Handle("POST /api/stats", s.Stats)
+	}
+	if s.Admin != nil {
+		mux.Handle("GET /admin", s.Admin)
+		mux.Handle("GET /admin/", s.Admin)
+	}
 	return securityHeaders(mux)
 }
 
@@ -173,6 +185,7 @@ type pageData struct {
 	Footer    template.HTML // where the menus come from
 	Updated   template.HTML // when they were last refreshed
 	JSTexts   string        // every interface text in both languages, as JSON, for app.js
+	Stats     bool          // the page sends anonymous usage reports, see Server.Stats
 }
 
 // calendar is the day picker: whole weeks, Monday to Sunday, from the week of the first day
@@ -322,6 +335,7 @@ func (s *Server) buildPage(lang, requested, meal string, now time.Time) pageData
 
 	js, _ := json.Marshal(texts)
 	p.JSTexts = string(js)
+	p.Stats = s.Stats != nil
 	p.Menus = menusHash(p)
 	p.Hash = pageHash(p)
 	return p
@@ -342,12 +356,13 @@ func (s *Server) offered(today string) []string {
 }
 
 // pageHash is a short hash of what a day's page shows that can change: its menus (see
-// menusHash) and the program that renders them (its templates, texts, CSS and JavaScript).
+// menusHash), the program that renders them (its templates, texts, CSS and JavaScript), and
+// whether it sends usage reports, which a restart with STATS changed turns on or off.
 // sw.js compares it with the hashes /api/days lists, to know whether its saved copy of a page
 // is current.
 func pageHash(p pageData) string {
 	sum := sha256.New()
-	_ = json.NewEncoder(sum).Encode([]any{programVersion(), p.Menus})
+	_ = json.NewEncoder(sum).Encode([]any{programVersion(), p.Menus, p.Stats})
 	return hex.EncodeToString(sum.Sum(nil)[:6])
 }
 
@@ -482,6 +497,12 @@ func writeJSON(w http.ResponseWriter, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(v)
+}
+
+// StaticVersion is the static files' version, as the page appends it to their links.
+func (s *Server) StaticVersion() string {
+	static, _ := fs.Sub(files, "static")
+	return staticVersion(static)
 }
 
 // staticVersion is a short hash of all static files. The page links to

@@ -95,6 +95,52 @@ func TestPageIsSharedCache(t *testing.T) {
 	if got := redirect.Header().Get("CDN-Cache-Control"); got != "" {
 		t.Errorf("redirect: CDN-Cache-Control = %q", got)
 	}
+
+	// Without an admin handler there is no admin page; with one, it gets /admin and below,
+	// with the security headers.
+	if w := get("/admin", ""); w.Code != http.StatusNotFound {
+		t.Errorf("/admin without an admin handler: status %d", w.Code)
+	}
+	var asked []string
+	h = (&Server{Zone: zone, Store: store, Catalog: cat, Photos: http.NotFoundHandler(), Log: slog.Default(),
+		Admin: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { asked = append(asked, r.URL.Path) })}).Handler()
+	for _, path := range []string{"/admin", "/admin/admin.css", "/administrator"} {
+		if w := get(path, ""); path != "/administrator" && w.Header().Get("Content-Security-Policy") == "" {
+			t.Errorf("%s: no content security policy", path)
+		}
+	}
+	if want := "[/admin /admin/admin.css]"; fmt.Sprint(asked) != want {
+		t.Errorf("admin handler asked for %v, want %s", asked, want)
+	}
+
+	// Usage reports: without a stats handler the page neither sends them nor offers the
+	// setting, and /api/stats doesn't exist; with one, both are there, and the page's hash
+	// differs, so saved offline copies are replaced.
+	plain := get("/", "").Body.String()
+	if strings.Contains(plain, "data-stats") || strings.Contains(plain, `data-setting="stats"`) {
+		t.Error("the page sends usage reports without a stats handler")
+	}
+	r := httptest.NewRequest("POST", "/api/stats", strings.NewReader("{}"))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
+		t.Errorf("/api/stats without a stats handler: status %d", w.Code)
+	}
+	reported := 0
+	h = (&Server{Zone: zone, Store: store, Catalog: cat, Photos: http.NotFoundHandler(), Log: slog.Default(),
+		Stats: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { reported++ })}).Handler()
+	withStats := get("/", "").Body.String()
+	if !strings.Contains(withStats, `data-stats="on"`) || !strings.Contains(withStats, `data-setting="stats" data-default="on"`) {
+		t.Error("with a stats handler, the page doesn't send reports or offer the setting")
+	}
+	hash := regexp.MustCompile(`data-hash="([0-9a-f]+)"`)
+	if hash.FindString(plain) == hash.FindString(withStats) {
+		t.Error("the page's hash doesn't change with usage reports")
+	}
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/stats", strings.NewReader("{}")))
+	if reported != 1 {
+		t.Errorf("stats handler asked %d times, want 1", reported)
+	}
 }
 
 func TestSiteURL(t *testing.T) {

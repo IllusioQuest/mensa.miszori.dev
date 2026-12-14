@@ -9,6 +9,8 @@
 // tests see only what the offline worker saved. Pages come without Cloudflare's analytics,
 // which the tests have no business reaching.
 //
+// The admin page is at /admin, without a login, recording the test site's own requests.
+//
 // It prints "ready <address>" once it listens. Besides the site, it answers a few addresses
 // the tests use to change things:
 //
@@ -28,6 +30,8 @@
 //	POST /__test/mode                    back to normal
 //	GET  /__test/log                     the page and /api/days requests since the last call
 //	                                     (pages fetched by app.js are marked " (app)")
+//	GET  /__test/stats                   the usage reports counted since the last call, and
+//	                                     the bodies of all reports POSTed (valid or not)
 package main
 
 import (
@@ -40,6 +44,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"io"
 	"log"
 	"log/slog"
 	"net"
@@ -53,9 +58,12 @@ import (
 	"sync"
 	"time"
 
+	"mensaplan/internal/admin"
 	"mensaplan/internal/catalog"
 	"mensaplan/internal/menu"
+	"mensaplan/internal/monitor"
 	"mensaplan/internal/photos"
+	"mensaplan/internal/stats"
 	"mensaplan/internal/web"
 )
 
@@ -100,15 +108,28 @@ func main() {
 	store.MarkUpdated("food2050", time.Now())
 
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	photoHandler := &photos.Handler{
+		Dir: filepath.Join(dir, "photos"), Lookup: store.PhotoURL, HTTP: source.Client(),
+		Allowed: []string{source.URL + "/"}, Log: logger,
+	}
 	site := &web.Server{
 		Catalog: cat, Store: store, Zone: zone, Log: logger, Release: "test",
-		Photos: &photos.Handler{
-			Dir: filepath.Join(dir, "photos"), Lookup: store.PhotoURL, HTTP: source.Client(),
-			Allowed: []string{source.URL + "/"}, Log: logger,
-		},
-		StaleAfter: 6 * time.Hour,
+		Photos: photoHandler, StaleAfter: 6 * time.Hour,
 	}
-	t := &controls{site: site.Handler(), store: store, catalog: cat, photoSource: source.URL}
+	mon, err := monitor.Open(filepath.Join(dir, "monitor.json"), zone)
+	if err != nil {
+		log.Fatal(err)
+	}
+	mon.Sample()
+	// One usage report today, for the admin page's table: in English, nothing starred.
+	mon.CountUsage(map[string]string{"app": "no", "lang": "en", "theme": "system", "stars": "0", "favourites": "0"})
+	t := &controls{store: store, catalog: cat, photoSource: source.URL}
+	site.Stats = &stats.Handler{Count: t.countStats}
+	site.Admin = &admin.Page{
+		Monitor: mon, Photos: photoHandler, Store: store, Catalog: cat, Zone: zone, Release: "test",
+		StaticVersion: site.StaticVersion(), StaleAfter: site.StaleAfter, Log: logger,
+	}
+	t.site = mon.Middleware(site.Handler())
 
 	listener, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -165,6 +186,14 @@ type controls struct {
 	deployed   bool
 	hangSince  time.Time
 	log        []string
+	counted    []map[string]string // usage reports counted, see /__test/stats
+	posted     []string            // bodies of every POST to /api/stats
+}
+
+func (c *controls) countStats(fields map[string]string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.counted = append(c.counted, fields)
 }
 
 func (c *controls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -187,6 +216,20 @@ func (c *controls) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.down, c.hang, c.deployed = q.Has("down"), q.Has("hang"), q.Has("deployed")
 		c.mu.Unlock()
 		return
+	case "/__test/stats":
+		c.mu.Lock()
+		out := map[string]any{"counted": append([]map[string]string{}, c.counted...), "posted": append([]string{}, c.posted...)}
+		c.counted, c.posted = nil, nil
+		c.mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+		return
+	case "/api/stats":
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+		c.mu.Lock()
+		c.posted = append(c.posted, string(body))
+		c.mu.Unlock()
+		r.Body = io.NopCloser(bytes.NewReader(body))
 	case "/__test/log":
 		c.mu.Lock()
 		entries := c.log

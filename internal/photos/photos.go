@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -130,10 +131,15 @@ type Handler struct {
 	// photo was deleted there, usually because the canteen replaced it. The menus can then
 	// look up the dish's current photo (menu.Store.ForgetPhoto).
 	Gone func(url string)
+	// Count, if set, is called once for every download with its outcome: "downloaded",
+	// "gone" (404), "logo" (a placeholder, not a photo) or "failed" (see monitor.CountPhoto).
+	Count func(outcome string)
 
 	mu       sync.Mutex
 	inFlight map[string]*download // photos being downloaded right now, by key
-	failed   map[string]time.Time // when a photo's last download failed, by key
+	failed   map[string]Failure   // the last failed download of a photo, by key
+	files    int                  // photo files on disk after the last Prune
+	bytes    int64                // their size
 	slots    chan struct{}        // one per running download, at most maxDownloads
 	resizing *budget              // memory used for resizing, at most maxResizing
 }
@@ -237,7 +243,7 @@ func (h *Handler) fetchOnce(url, key string) (err error) {
 		<-d.done
 		return d.err
 	}
-	if at, ok := h.failed[key]; ok && time.Since(at) < retryAfter {
+	if f, ok := h.failed[key]; ok && time.Since(f.At) < retryAfter {
 		h.mu.Unlock()
 		return errRecentlyFailed
 	}
@@ -248,18 +254,20 @@ func (h *Handler) fetchOnce(url, key string) (err error) {
 
 	// Whatever happens below, even a panic while decoding a broken image, the requests waiting
 	// for this photo are let go, and the download counts as failed or done.
+	downloaded := false // false: another request had already saved it
 	defer func() {
 		if p := recover(); p != nil {
 			d.err = fmt.Errorf("photo %s: %v", url, p)
+			downloaded = true
 		}
 		failed := d.err != nil && !errors.Is(d.err, errNotAPhoto)
 		h.mu.Lock()
 		delete(h.inFlight, key)
 		if failed {
 			if h.failed == nil {
-				h.failed = map[string]time.Time{}
+				h.failed = map[string]Failure{}
 			}
-			h.failed[key] = time.Now()
+			h.failed[key] = Failure{Key: key, URL: url, Err: d.err.Error(), At: time.Now()}
 		} else {
 			delete(h.failed, key)
 		}
@@ -273,6 +281,9 @@ func (h *Handler) fetchOnce(url, key string) (err error) {
 		if errors.Is(d.err, errGone) && h.Gone != nil {
 			h.Gone(url)
 		}
+		if downloaded && h.Count != nil {
+			h.Count(outcome(d.err))
+		}
 		err = d.err
 	}()
 
@@ -283,8 +294,54 @@ func (h *Handler) fetchOnce(url, key string) (err error) {
 		slots <- struct{}{}
 		defer func() { <-slots }() // runs first, also after a panic
 		d.err = h.fetch(url, key)
+		downloaded = true
 	}
 	return d.err
+}
+
+// outcome names how a download ended, for Count.
+func outcome(err error) string {
+	switch {
+	case err == nil:
+		return "downloaded"
+	case errors.Is(err, errGone):
+		return "gone"
+	case errors.Is(err, errNotAPhoto):
+		return "logo"
+	}
+	return "failed"
+}
+
+// Failure is a photo whose last download failed.
+type Failure struct {
+	Key string
+	URL string
+	Err string
+	At  time.Time
+}
+
+// Status is what the admin page shows about the photos.
+type Status struct {
+	Files    int       // photo files on disk after the last Prune (two per photo)
+	Bytes    int64     // their size
+	Failures []Failure // photos on the menus whose last download failed, newest first
+}
+
+// Status returns the photo cache's size and the photos that currently fail.
+func (h *Handler) Status() Status {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	s := Status{Files: h.files, Bytes: h.bytes}
+	for key, f := range h.failed {
+		if h.Lookup != nil {
+			if _, known := h.Lookup(key); !known {
+				continue // no longer on any menu
+			}
+		}
+		s.Failures = append(s.Failures, f)
+	}
+	slices.SortFunc(s.Failures, func(a, b Failure) int { return b.At.Compare(a.At) })
+	return s
 }
 
 // saved reports whether both sizes of a photo are on disk.
@@ -436,7 +493,7 @@ func save(img image.Image, path string, quality int) error {
 
 // Prune deletes cached photos whose key Lookup no longer knows, i.e. photos of dishes that
 // are no longer on any menu, large photos of an earlier size (see LargeSuffix), and temporary
-// files left behind by a crash.
+// files left behind by a crash. It also counts the photos left, for Status.
 func (h *Handler) Prune() (removed int, err error) {
 	entries, err := os.ReadDir(h.Dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -445,6 +502,7 @@ func (h *Handler) Prune() (removed int, err error) {
 	if err != nil {
 		return 0, err
 	}
+	files, size := 0, int64(0)
 	for _, e := range entries {
 		name := e.Name()
 		stale := false
@@ -463,8 +521,23 @@ func (h *Handler) Prune() (removed int, err error) {
 		}
 		if stale && os.Remove(filepath.Join(h.Dir, name)) == nil {
 			removed++
+			continue
+		}
+		if strings.HasSuffix(name, ".jpg") {
+			if info, err := e.Info(); err == nil {
+				files++
+				size += info.Size()
+			}
 		}
 	}
+	h.mu.Lock()
+	h.files, h.bytes = files, size
+	for key := range h.failed {
+		if _, known := h.Lookup(key); !known {
+			delete(h.failed, key) // no longer on any menu
+		}
+	}
+	h.mu.Unlock()
 	return removed, nil
 }
 
