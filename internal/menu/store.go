@@ -51,6 +51,9 @@ type Detail struct {
 	// address names a counter and a day, not a dish, so a canteen that swaps a planned dish
 	// shows a different dish at the same address. Empty in entries cached before this field.
 	Dish string `json:"dish,omitempty"`
+	// Recheck means the photo was deleted at its source (see ForgetPhoto): the page is read
+	// again on the next refresh, which usually finds the photo that replaced it.
+	Recheck bool `json:"recheck,omitempty"`
 }
 
 // storeVersion is the format this code writes. To change the format, add a step to
@@ -206,6 +209,20 @@ func (s *Store) CacheDetail(url string, d Detail) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.data.Details[url] = d
+}
+
+// ForgetPhoto drops a photo that was deleted at its source from the cached detail pages that
+// name it, and marks those pages to be read again (see Detail.Recheck). Until then their dishes
+// keep the photo, which the photo handler answers with an error.
+func (s *Store) ForgetPhoto(url string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for page, d := range s.data.Details {
+		if d.Photo == url {
+			d.Photo, d.Recheck = "", true
+			s.data.Details[page] = d
+		}
+	}
 }
 
 // On returns every canteen's menu for one date. It returns a copy: a refresh may change the

@@ -285,6 +285,8 @@ func (r *Refresher) food2050Week(ctx context.Context, c catalog.Canteen, weekSta
 //   - a different dish than the one cached: a page's address names a counter and a day, so a
 //     swapped dish has the same address.
 //   - dishes without prices: those aren't cached, so prices published later still show.
+//   - pages whose photo was deleted at its source (menu.Detail.Recheck): the canteen usually
+//     replaced it, and the page names the new one.
 //
 // A failed page leaves the dish with what was cached for it, if anything.
 func (r *Refresher) addDetails(ctx context.Context, items map[string][]food2050.Item, today, tomorrow string) {
@@ -298,7 +300,7 @@ func (r *Refresher) addDetails(ctx context.Context, items map[string][]food2050.
 			}
 			name := it.Dish.Name.DE
 			cached, ok := r.Store.CachedDetail(it.DetailURL)
-			if ok && cached.Dish == name && date != today && date != tomorrow {
+			if ok && cached.Dish == name && !cached.Recheck && date != today && date != tomorrow {
 				it.Dish.Prices, it.Dish.Photo, it.Dish.Nutrition = cached.Prices, cached.Photo, cached.Nutrition
 				continue
 			}

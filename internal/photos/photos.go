@@ -109,6 +109,7 @@ var maxResizing = 3 * resizeMemory(6124, 4082, 4)
 var (
 	errNotAPhoto      = errors.New("image is a placeholder, not a photo")
 	errRecentlyFailed = errors.New("photo download failed recently")
+	errGone           = errors.New("photo no longer at its source")
 )
 
 // Handler serves GET /photos/{file}, where file is "<key>.jpg" or "<key>-large3.jpg" (or an
@@ -125,6 +126,10 @@ type Handler struct {
 	// (see minSide). Images from other sources are shown whatever their size.
 	LogoSources []string
 	Log         *slog.Logger // optional: gets the reason of each failed download
+	// Gone, if set, is called with a photo's source URL when the source answers 404: the
+	// photo was deleted there, usually because the canteen replaced it. The menus can then
+	// look up the dish's current photo (menu.Store.ForgetPhoto).
+	Gone func(url string)
 
 	mu       sync.Mutex
 	inFlight map[string]*download // photos being downloaded right now, by key
@@ -265,6 +270,9 @@ func (h *Handler) fetchOnce(url, key string) (err error) {
 		if failed && h.Log != nil {
 			h.Log.Error("photo download failed", "key", key, "url", url, "err", d.err)
 		}
+		if errors.Is(d.err, errGone) && h.Gone != nil {
+			h.Gone(url)
+		}
 		err = d.err
 	}()
 
@@ -331,6 +339,9 @@ func (h *Handler) fetch(url, key string) error {
 		return err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return fmt.Errorf("photo %s: %s: %w", url, resp.Status, errGone)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("photo %s: %s", url, resp.Status)
 	}

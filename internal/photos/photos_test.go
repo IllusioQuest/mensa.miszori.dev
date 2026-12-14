@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -389,6 +390,29 @@ func TestPanicFreesSlot(t *testing.T) {
 }
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
+
+// A photo its source no longer has (404) is reported to Gone, once per download; other
+// failures aren't.
+func TestGonePhoto(t *testing.T) {
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/deleted" {
+			http.NotFound(w, r)
+			return
+		}
+		http.Error(w, "down", http.StatusInternalServerError)
+	}))
+	defer source.Close()
+	var gone []string
+	h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL},
+		Gone: func(url string) { gone = append(gone, url) }}
+	for range 2 {
+		_ = h.fetchOnce(source.URL+"/deleted", "aa")
+		_ = h.fetchOnce(source.URL+"/down", "bb")
+	}
+	if want := []string{source.URL + "/deleted"}; !slices.Equal(gone, want) {
+		t.Errorf("Gone called with %q, want %q", gone, want)
+	}
+}
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 

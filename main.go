@@ -98,6 +98,7 @@ func run(log *slog.Logger) error {
 		Allowed:     []string{eth.BaseURL + "/images/", food2050.PhotoURL},
 		LogoSources: []string{eth.BaseURL + "/images/"},
 		Log:         log,
+		Gone:        store.ForgetPhoto,
 	}
 
 	// Menus are refreshed in the background; the site serves what the store has meanwhile.

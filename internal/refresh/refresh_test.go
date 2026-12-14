@@ -166,9 +166,10 @@ func TestDetailCache(t *testing.T) {
 		return b
 	}
 	good, empty := read("detail-2026-10.html"), read("week-empty-2026-12.html") // prices 9, 11, 15
+	withPhoto := read("detail-with-photo-2026-10.html")
 	noPrices := []byte(`<script>self.__next_f.push([1,"0:{\"__typename\":\"OutletMenuItemDish\",\"prices\":[],\"served\":{\"name\":\"Dessert\",\"imageUrl\":\"https://storage.googleapis.com/dish-images-prod/dessert\"}}\n"])</script>`)
 	transport := &pages{requests: map[string]int{}, body: map[string][]byte{
-		"/swapped": good, "/failing": empty, "/failing-other": empty, "/failing-old": empty, "/no-prices": noPrices,
+		"/swapped": good, "/failing": empty, "/failing-other": empty, "/failing-old": empty, "/no-prices": noPrices, "/photo-gone": withPhoto,
 	}}
 	store, err := menu.Open(filepath.Join(t.TempDir(), "menus.json"))
 	if err != nil {
@@ -180,13 +181,15 @@ func TestDetailCache(t *testing.T) {
 	store.CacheDetail(u("/failing"), menu.Detail{Prices: menu.Prices{Student: 3}, Dish: "Kaputt"})
 	store.CacheDetail(u("/failing-other"), menu.Detail{Prices: menu.Prices{Student: 4}, Dish: "Anders"})
 	store.CacheDetail(u("/failing-old"), menu.Detail{Prices: menu.Prices{Student: 5}}) // cached before names were kept
+	store.CacheDetail(u("/photo-gone"), menu.Detail{Prices: menu.Prices{Student: 6}, Dish: "Neu", Photo: "https://storage.googleapis.com/dish-images-prod/old"})
+	store.ForgetPhoto("https://storage.googleapis.com/dish-images-prod/old")
 
 	const date, today = "2026-10-20", "2026-10-19"
 	item := func(path, name string) food2050.Item {
 		return food2050.Item{DetailURL: u(path), Dish: menu.Dish{Name: menu.Same(name)}}
 	}
 	items := map[string][]food2050.Item{
-		date: {item("/swapped", "Neu"), item("/same", "Gleich"), item("/failing-other", "Neu"), item("/failing-old", "Neu"), item("/no-prices", "Dessert")},
+		date: {item("/swapped", "Neu"), item("/same", "Gleich"), item("/failing-other", "Neu"), item("/failing-old", "Neu"), item("/no-prices", "Dessert"), item("/photo-gone", "Neu")},
 		// today's pages are fetched on every refresh
 		today: {item("/failing", "Kaputt")},
 	}
@@ -210,6 +213,7 @@ func TestDetailCache(t *testing.T) {
 		"/failing-other": 0, // failed: what was cached was for another dish
 		"/failing-old":   5, // failed: cached before names were kept
 		"/no-prices":     0,
+		"/photo-gone":    9, // fetched again: its photo was deleted at the source
 	} {
 		if prices[path] != want {
 			t.Errorf("%s: student price %v, want %v", path, prices[path], want)
@@ -223,6 +227,9 @@ func TestDetailCache(t *testing.T) {
 	}
 	if d, _ := store.CachedDetail(u("/failing")); d.Prices.Student != 3 {
 		t.Errorf("/failing: cache overwritten with %+v", d)
+	}
+	if d, _ := store.CachedDetail(u("/photo-gone")); d.Recheck || d.Photo == "" {
+		t.Errorf("/photo-gone cached as %+v, want the page's photo and no recheck", d)
 	}
 	if _, ok := store.CachedDetail(u("/no-prices")); ok {
 		t.Error("a dish without prices was cached")
