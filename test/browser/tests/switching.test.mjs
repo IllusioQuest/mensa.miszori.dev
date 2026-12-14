@@ -77,7 +77,7 @@ inEachBrowser((t) => {
   test('on a slow connection, the saved copy comes after a short wait and is checked after', async () => {
     const s = await openSite(t);
     try {
-      await t.site.mode('delay=2500');
+      await t.site.mode('delay=4000'); // the server's answer to opening (see openedPage) comes after the switch
       const page = await s.reopen(); // a worker without the server's last answer
       await page.goto(`${t.site.url}/`);
       const switched = await switchTo(page, s.days[1]);
@@ -94,17 +94,53 @@ inEachBrowser((t) => {
     }
   });
 
-  test('opening the site shows the saved copy, then the new menus in place when they changed', async () => {
+  test('opening the site after its menus changed opens with the new menus', async () => {
     const s = await openSite(t);
     try {
       await t.site.change(s.days[0]);
-      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`); // the saved copy, checked after
-      await s.page.evaluate(() => { window.samePage = true; });
-      await s.page.waitForFunction(() => [...document.querySelectorAll('.name-text')].some((n) => n.textContent.endsWith('(changed)')), null, { timeout: 10000 });
-      assert.equal(await s.page.evaluate(() => window.samePage), true, 'the page was loaded again');
-      assert.equal(await s.page.evaluate(() => document.body.dataset.saved), undefined, 'still marked to be checked');
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`);
+      assert.ok((await dishNames(s.page)).some((name) => name.endsWith('(changed)')), 'the saved copy opened');
+      assert.equal(await s.page.evaluate(() => document.body.dataset.saved), undefined, 'marked to be checked');
+      const log = await t.site.log();
+      assert.equal(log.filter((r) => r.startsWith(`/?day=${s.days[0]}`)).length, 1, `asked: ${log}`);
       assert.deepEqual(s.errors, []);
     } finally {
+      await s.close();
+    }
+  });
+
+  // The server answers after the site opened with the saved copy: of the menus, only the two
+  // dishes that changed (the first lunch and dinner dish of the first canteen) are replaced.
+  test('opened before the server answered, only the dishes that changed fade in anew', async () => {
+    const s = await openSite(t);
+    try {
+      await t.site.change(s.days[0]);
+      await t.site.mode('delay=1500'); // longer than opening waits for the server
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`);
+      assert.ok(await s.page.evaluate(() => document.body.dataset.saved), 'not the saved copy');
+      await s.page.evaluate(() => {
+        window.samePage = true;
+        window.namesBefore = new Set([...document.querySelectorAll('.dish')].map((dish) => dish.dataset.name));
+        for (const el of document.querySelectorAll('.canteen, .dish')) el.dataset.mark = '';
+        const grid = document.getElementById('canteens');
+        const animate = grid.animate.bind(grid);
+        grid.animate = (...args) => {
+          window.gridFaded = true;
+          return animate(...args);
+        };
+      });
+      // The test site's menus stay changed from the tests before: a name that wasn't there.
+      await s.page.waitForFunction(() => [...document.querySelectorAll('.dish')].some((dish) => !window.namesBefore.has(dish.dataset.name)), null, { timeout: 10000 });
+      await new Promise((resolve) => setTimeout(resolve, 500)); // they fade in
+      assert.equal(await s.page.evaluate(() => window.samePage), true, 'the page was loaded again');
+      assert.equal(await s.page.evaluate(() => window.gridFaded), undefined, 'all the menus faded');
+      assert.equal(await s.page.evaluate(() => document.body.dataset.saved), undefined, 'still marked to be checked');
+      const replaced = await s.page.$$eval('.canteen:not([data-mark]), .dish:not([data-mark])', (els) => els.map((el) => el.dataset.name || el.dataset.id));
+      assert.equal(replaced.length, 2, `replaced: ${replaced}`);
+      assert.ok(replaced.every((name) => name.endsWith('(changed)')), `replaced: ${replaced}`);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await t.site.mode();
       await s.close();
     }
   });
@@ -113,7 +149,7 @@ inEachBrowser((t) => {
     const s = await openSite(t);
     try {
       const [, canteen] = (await t.site.photo(s.days[0])).split(' ');
-      await t.site.mode('delay=1000'); // the server answers once the page is marked
+      await t.site.mode('delay=1500'); // longer than opening waits for the server
       await s.page.goto(`${t.site.url}/?day=${s.days[0]}`); // the saved copy, checked after
       const lunch = `.canteen[data-id="${canteen}"] .dishes[data-meal="lunch"]`;
       const thumbs = await s.page.$$eval(`${lunch} .thumb`, (imgs) => imgs.map((img) => img.getAttribute('src')));
@@ -127,7 +163,9 @@ inEachBrowser((t) => {
       await waitFor(s.page, ({ lunch, thumbs }) => [...document.querySelectorAll(`${lunch} .thumb`)]
         .find((img) => !thumbs.includes(img.getAttribute('src')))?.naturalWidth > 0, { lunch, thumbs }, { timeout: 3000 });
       assert.equal(await s.page.evaluate(() => window.samePage), true, 'the page was loaded again');
-      assert.equal(await s.page.$$eval('.dish:not([data-mark])', (dishes) => dishes.length), 0, 'the dishes were replaced');
+      const replaced = await s.page.$$eval('.dish:not([data-mark])', (dishes) => dishes.map((dish) => dish.querySelector('.thumb')?.getAttribute('src')));
+      assert.equal(replaced.length, 1, 'other dishes were replaced');
+      assert.ok(replaced[0] && !thumbs.includes(replaced[0]), 'the dish with the new photo was not');
       assert.deepEqual(s.errors, []);
     } finally {
       await t.site.mode();
@@ -135,7 +173,7 @@ inEachBrowser((t) => {
     }
   });
 
-  test('new menus fade in where the visitor is, with the dish they opened still open', async () => {
+  test('new menus come in where the visitor is, with the dish they opened still open', async () => {
     const s = await openSite(t);
     try {
       await t.site.change(s.days[0]);
@@ -164,14 +202,71 @@ inEachBrowser((t) => {
     }
   });
 
-  test('after a deploy, opening the site keeps the saved copy, and the next start opens the new version', async () => {
+  // The first dish of the first canteen, renamed while open, stays open in its new copy, with
+  // its large photo.
+  test('a dish that changes while open stays open', async () => {
+    const s = await openSite(t);
+    try {
+      await t.site.change(s.days[0]);
+      await t.site.mode('delay=1500'); // the server answers once the dish is open
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`);
+      await s.page.waitForFunction(() => !document.documentElement.classList.contains('loading'));
+      await s.page.locator('.canteen:not([hidden]) .dishes:not([hidden]) > .dish:first-child summary').first().click();
+      await s.page.waitForFunction(() => document.querySelector('.dish details[open].expanded') && !document.querySelector('.dish details[open]').getAttribute('style'));
+      const name = await s.page.evaluate(() => document.querySelector('.dish details[open]').closest('.dish').dataset.name);
+      await s.page.waitForFunction((name) => [...document.querySelectorAll('.dish')].some((dish) => dish.dataset.name === `${name} (changed)`), name, { timeout: 15000 });
+      await new Promise((resolve) => setTimeout(resolve, 1000)); // it fades in
+      const open = await s.page.evaluate(() => [...document.querySelectorAll('.dish details[open]')].map((d) => ({
+        name: d.closest('.dish').dataset.name, expanded: d.classList.contains('expanded'), opacity: getComputedStyle(d.closest('.dish')).opacity,
+      })));
+      assert.deepEqual(open, [{ name: `${name} (changed)`, expanded: true, opacity: '1' }]);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await t.site.mode();
+      await s.close();
+    }
+  });
+
+  test('after a deploy, opening the site opens the new version, and saves every day with it', async () => {
     const s = await openSite(t);
     try {
       await t.site.mode('deployed=1');
-      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`); // the saved copy, checked after
-      await s.page.evaluate(() => { window.samePage = true; });
       const versionShown = (page) => page.evaluate(() => new URL(document.querySelector('script[src*="/static/app.js"]').src).searchParams.get('v'));
       const old = await versionShown(s.page);
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`);
+      assert.notEqual(await versionShown(s.page), old, 'the old version opened');
+      assert.equal(await s.page.evaluate(() => document.body.dataset.saved), undefined, 'marked to be checked');
+      // Every day is saved again, with the new version, each downloaded once.
+      await waitFor(s.page, async ({ days, old }) => {
+        const pages = await caches.open('mp-pages');
+        for (const day of days) {
+          const html = await (await pages.match(new URL(`/?day=${day}`, location.href).href))?.text();
+          if (!html || html.includes(`app.js?v=${old}"`)) return false;
+        }
+        return true;
+      }, { days: s.days, old }, { timeout: 20000, polling: 200 });
+      await new Promise((resolve) => setTimeout(resolve, 1000)); // time to download a day twice
+      const fetched = (await t.site.log()).filter((entry) => entry.startsWith('/?day='));
+      for (const day of s.days) {
+        assert.equal(fetched.filter((entry) => new URLSearchParams(entry.slice(2)).get('day') === day).length, 1, `${day}, downloaded: ${fetched.join(', ')}`);
+      }
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await t.site.mode();
+      await s.close();
+    }
+  });
+
+  test('after a deploy, opened before the server answered, the saved copy stays, and the next start opens the new version', async () => {
+    const s = await openSite(t);
+    try {
+      await t.site.mode('deployed=1&delay=1500'); // longer than opening waits for the server
+      await s.page.goto(`${t.site.url}/?day=${s.days[0]}`); // the saved copy, checked after
+      await s.page.evaluate(() => { window.samePage = true; });
+      await t.site.mode('deployed=1'); // the rest comes quickly
+      const versionShown = (page) => page.evaluate(() => new URL(document.querySelector('script[src*="/static/app.js"]').src).searchParams.get('v'));
+      const old = await versionShown(s.page);
+      assert.ok(await s.page.evaluate(() => document.body.dataset.saved), 'not the saved copy');
       // Every day is saved again, with the new version.
       await waitFor(s.page, async ({ days, old }) => {
         const pages = await caches.open('mp-pages');
