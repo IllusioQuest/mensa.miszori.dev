@@ -44,7 +44,11 @@
     <a class="side-part" href="#usage">Usage</a>
     <a href="#h-now">Last 24 hours</a>
     <a href="#h-traffic">Browsers and requests</a>
+    <a href="#h-weekdays">Weekdays</a>
     <a href="#h-usage">Features and first visits</a>
+    <a class="side-part" href="#manage">Manage</a>
+    <a href="#h-fetch">Fetch menus</a>
+    <a href="#h-retry">Fetch photos</a>
   </nav>
 <main class="admin">
 
@@ -56,12 +60,14 @@
 
 <section class="block" aria-labelledby="h-status">
   <h2 id="h-status">Status</h2>
+  <div id="live-status">
   <ul class="sources">
     {{- range .Sources}}
     <li><span class="status {{if .Stale}}closed{{else}}open{{end}}">{{.Name}}</span> <span class="muted">{{if .Stale}}stale: {{end}}last refresh {{.Updated}}</span></li>
     {{- end}}
   </ul>
   {{if .Empty}}<p class="notice-line"><span class="status warn">Empty for 3 refreshes in a row</span> <span class="muted">check their URLs: {{range $i, $e := .Empty}}{{if $i}}, {{end}}{{$e}}{{end}}</span></p>{{end}}
+  {{if .Failing}}<p class="notice-line"><span class="status closed">Failing</span> <span class="muted">{{range $i, $t := .Failing}}{{if $i}}, {{end}}{{$t.Name}}{{end}}: <a href="#h-fetch">fetch again</a></span></p>{{end}}
   <div class="tiles">
     {{- range .Tiles}}
     <div class="tile">
@@ -71,38 +77,44 @@
     </div>
     {{- end}}
   </div>
+  </div>
 </section>
 
 <section class="block" aria-labelledby="h-logs">
   <h2 id="h-logs">Latest warnings and errors</h2>
+  <div id="live-logs">
   {{if .Logs}}
   <div class="scroll">
   <table class="data">
-    <caption>Since the last start, newest first (all of them: <code>docker compose logs mensaplan</code>)</caption>
+    <caption>Since the last start, newest first. Alike ones of the same time share a line: click it for each of them. (All of them: <code>docker compose logs mensaplan</code>)</caption>
     <thead><tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Message</th></tr></thead>
     <tbody>
     {{- range .Logs}}
-      <tr><td class="num">{{.Time}}</td><td><span class="status {{.Status}}">{{.Level}}</span></td><td class="wrap">{{.Message}}{{if .Attrs}} <span class="mono muted">{{.Attrs}}</span>{{end}}</td></tr>
+      <tr><td class="num">{{.Time}}</td><td><span class="status {{.Status}}">{{.Level}}</span></td><td class="wrap">{{if .Entries}}<details class="log-group"><summary>{{.Message}} <strong>{{len .Entries}}×</strong>{{if .Summary}} <span class="muted">{{.Summary}}</span>{{end}}</summary><ul class="mono muted">{{range .Entries}}<li>{{.Time}} {{.Attrs}}</li>{{end}}</ul></details>{{else}}{{.Message}}{{if .Attrs}} <span class="mono muted">{{.Attrs}}</span>{{end}}{{end}}</td></tr>
     {{- end}}
     </tbody>
   </table>
   </div>
   {{else}}<p class="empty"><span class="status open">None since the last start</span></p>{{end}}
+  </div>
 </section>
 
 <section class="block" aria-labelledby="h-refresh">
   <h2 id="h-refresh">Menu refreshes</h2>
-  {{if .Runs.Rows}}
   <!-- The arrows replace this with another page of refreshes (admin.js). -->
   <div id="refreshes">
+  {{if .Runs.Rows}}
   <div class="scroll">
   <table class="data runs">
     <caption>Latest refreshes, newest first. Click one to see each menu page: <span class="status open">ok</span> <span class="status warn">no dishes</span> <span class="status closed">failed</span></caption>
     <thead><tr><th scope="col">Started</th><th scope="col" class="num">Took</th><th scope="col">ETH</th><th scope="col" class="num">Pages ok</th><th scope="col" class="num">empty</th><th scope="col" class="num">failed</th><th scope="col" class="num">Details read</th><th scope="col" class="num">cached</th><th scope="col" class="num">failed</th></tr></thead>
     <tbody>
     {{- range .Runs.Rows}}
-      <tr class="run"><td><button type="button" aria-expanded="false"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Start}}</button></td><td class="num">{{.Took}}</td><td class="wrap">{{.ETH}}{{if .Food2050}}; FOOD2050: {{.Food2050}}{{end}}</td><td class="num">{{.OK}}</td><td class="num">{{.Empty}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Fetched}}</td><td class="num">{{.Cached}}</td><td class="num">{{.DFailed}}</td></tr>
+      <tr class="run"><td><button type="button" aria-expanded="false"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Start}}</button>{{if .Manual}} <span class="label">manual</span>{{end}}</td><td class="num">{{.Took}}</td><td class="wrap cut">{{.ETH}}{{if .Food2050}}; FOOD2050: {{.Food2050}}{{end}}</td><td class="num">{{.OK}}</td><td class="num">{{.Empty}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Fetched}}</td><td class="num">{{.Cached}}</td><td class="num">{{.DFailed}}</td></tr>
       <tr class="run-pages" hidden><td colspan="9"><div class="run-box">
+        {{- if .Error}}
+        <p class="run-error">{{.Error}}</p>
+        {{- end}}
         <div class="strip" role="group" aria-label="Menu pages in the refresh of {{.Start}}">
           {{- range $i, $c := .Cells}}<button type="button" class="cell {{.Class}}" tabindex="{{if $i}}-1{{else}}0{{end}}" data-name="{{.Name}}" data-status="{{.Status}}" data-text="{{.Text}}" aria-label="{{.Name}}: {{.Text}}">{{.Symbol}}</button>{{end -}}
         </div>
@@ -119,12 +131,13 @@
     {{if .Runs.Older}}<a class="icon-btn" data-to="older" href="/admin?refreshes={{.Runs.Older}}#h-refresh" aria-label="Older refreshes" title="Older"><svg><use href="#i-chevron-right"/></svg></a>{{else}}<span class="icon-btn off" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></span>{{end}}
   </nav>
   {{end}}
-  </div>
   {{else}}<p class="empty">No refresh recorded yet.</p>{{end}}
+  </div>
 </section>
 
 <section class="block" aria-labelledby="h-photos">
   <h2 id="h-photos">Photos</h2>
+  <div id="live-photos">
   <p class="muted">{{.Photos.Files}} files in the cache ({{.Photos.Size}}) at the last refresh, two per photo.</p>
   {{if .Photos.Failures}}
   <div class="scroll">
@@ -139,6 +152,7 @@
   </table>
   </div>
   {{else}}<p class="empty"><span class="status open">No failing photos</span></p>{{end}}
+  </div>
 </section>
 
 <section class="block" aria-labelledby="h-load">
@@ -247,6 +261,16 @@
   </div>
 </section>
 
+<section class="block" aria-labelledby="h-weekdays">
+  <h2 id="h-weekdays">Weekdays</h2>
+  <figure class="chart weekdays">
+    <figcaption><span class="chart-title">Browsers by weekday</span> <span class="chart-note">average of the last 4 weeks, without today</span><span class="readout"></span></figcaption>
+    <div class="plot" tabindex="0" aria-label="Browsers by weekday chart"></div>
+    <ul class="legend" aria-live="polite"></ul>
+  </figure>
+  <p class="tl-help">Point at a weekday for the days behind its average. Only full days count: not the day the statistics began.</p>
+</section>
+
 <section class="block" aria-labelledby="h-usage">
   <h2 id="h-usage">Features and first visits</h2>
   <p class="muted">Anonymous reports: one per browser and day, on its first visit, unless turned off in the settings (STATS=on). They say only which features are on. Each field, and the 10 minutes a report arrived in, is counted on its own.</p>
@@ -297,6 +321,57 @@
   </div>
   </div>
   {{else}}<p class="empty">No reports in the last 7 days.</p>{{end}}
+</section>
+</div>
+
+<div class="part" id="manage" aria-labelledby="part-manage" role="region">
+<header class="part-head">
+  <h1 id="part-manage">Manage</h1>
+  <p>Fetch menus and photos again now, instead of at the next refresh. One refresh runs at a time.</p>
+</header>
+<p class="manage-status" role="status"></p>
+
+<section class="block" aria-labelledby="h-fetch">
+  <h2 id="h-fetch">Fetch menus</h2>
+  <div id="live-fetch">
+  {{if .CanFetch}}
+  <div class="actions">
+    <button class="btn" type="button" data-do="refresh" data-target="failed"{{if not .Failing}} data-off disabled{{end}}>Fetch all failed{{if .Failing}} ({{len .Failing}}){{end}}</button>
+    <button class="btn" type="button" data-do="refresh" data-target="all">Fetch everything</button>
+  </div>
+  <div class="scroll">
+  <table class="data manage">
+    <caption>The latest result of each source. A canteen's lunch and dinner are fetched together. Click a long error to read all of it.</caption>
+    <thead><tr><th scope="col">Source</th><th scope="col">Latest result</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+    {{- range .Targets}}
+      <tr data-row="{{.ID}}"{{if .Failed}} data-failed{{end}}><td>{{.Name}}</td><td class="wrap">{{if .Failed}}<details class="long"><summary><span class="result status closed">{{.Text}}</span></summary></details>{{else}}<span class="result{{if .Status}} status {{.Status}}{{end}}">{{.Text}}</span>{{end}}{{if .When}} <span class="muted when">{{.When}}</span>{{end}}</td><td class="num"><button class="btn" type="button" data-do="refresh" data-target="{{.ID}}" aria-label="Fetch {{.Name}} again">Fetch again</button></td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="empty">Not available: this server doesn't refresh menus.</p>{{end}}
+  </div>
+</section>
+
+<section class="block" aria-labelledby="h-retry">
+  <h2 id="h-retry">Fetch photos</h2>
+  <div id="live-retry">
+  {{if .Photos.Failures}}
+  <div class="actions"><button class="btn" type="button" data-do="photos" data-target="all">Fetch all failed ({{len .Photos.Failures}})</button></div>
+  <div class="scroll">
+  <table class="data manage">
+    <caption>Photos on the menus whose last download failed</caption>
+    <thead><tr><th scope="col">Key</th><th scope="col">Reason</th><th scope="col"><span class="sr-only">Action</span></th></tr></thead>
+    <tbody>
+    {{- range .Photos.Failures}}
+      <tr data-photo="{{.Key}}"><td class="mono">{{.Key}}</td><td class="wrap"><details class="long"><summary>{{.Err}}</summary></details> <span class="muted when">{{.When}}</span></td><td class="num"><button class="btn" type="button" data-do="photos" data-target="{{.Key}}" aria-label="Fetch photo {{.Key}} again">Fetch again</button></td></tr>
+    {{- end}}
+    </tbody>
+  </table>
+  </div>
+  {{else}}<p class="empty"><span class="status open">No failing photos</span></p>{{end}}
+  </div>
 </section>
 </div>
 <footer class="page-meta">Version {{.Release}} · up {{.Uptime}} · as of {{.Now}}</footer>

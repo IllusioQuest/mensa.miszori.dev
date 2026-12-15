@@ -674,6 +674,97 @@ class Timeline {
   }
 }
 
+// WeekdayChart draws the average browsers per weekday (weekdays in admin.go): a bar for each,
+// Monday to Sunday. Below it are the days behind the average pointed at, or behind the highest.
+class WeekdayChart {
+  constructor(root) {
+    this.plot = root.querySelector('.plot');
+    this.readout = root.querySelector('.readout');
+    this.list = root.querySelector('.legend');
+    this.data = null;
+    this.hover = -1; // the weekday pointed at, 0 = Monday, or -1
+    const p = this.plot;
+    const point = (e) => {
+      const x = e.clientX - p.getBoundingClientRect().left - PAD.l;
+      const i = Math.floor((x / (p.clientWidth - PAD.l - PAD.r)) * 7);
+      this.setHover(i >= 0 && i < 7 ? i : -1);
+    };
+    p.addEventListener('pointerdown', point);
+    p.addEventListener('pointermove', point);
+    p.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') this.setHover(-1); });
+    p.addEventListener('blur', () => this.setHover(-1));
+    p.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[e.key];
+      if (!step) return;
+      e.preventDefault();
+      this.setHover(this.hover < 0 ? (step > 0 ? 0 : 6) : Math.min(Math.max(this.hover + step, 0), 6));
+    });
+    new ResizeObserver(() => this.draw()).observe(p);
+  }
+
+  setData(weekdays) {
+    this.data = weekdays;
+    this.draw();
+  }
+
+  setHover(i) {
+    if (i === this.hover) return;
+    this.hover = i;
+    this.draw();
+  }
+
+  draw() {
+    const w = this.plot.clientWidth;
+    const h = this.plot.clientHeight;
+    if (!this.data || !w) return;
+    const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const text = (v) => (v < 10 ? String(+v.toFixed(1)) : count(Math.round(v)));
+    const values = this.data.map((d) => d.average);
+    const plotW = w - PAD.l - PAD.r;
+    const bottom = h - PAD.b;
+    const top = niceMax(values.map((v) => v * 1.1), 5); // room for the number above the highest bar
+    const plotH = bottom - PAD.t;
+    const column = plotW / 7;
+    const bw = Math.min(column - 8, 44);
+
+    const summary = names.map((name, i) => `${name} ${values[i] == null ? 'no data' : text(values[i])}`).join(', ');
+    let svg = `<svg xmlns="${SVG_NS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Average browsers: ${summary}">`;
+    for (const f of [0, 0.5, 1]) {
+      const y = (bottom - f * plotH).toFixed(1);
+      svg += `<line class="${f ? 'grid' : 'axis'}" x1="${PAD.l}" x2="${w - PAD.r}" y1="${y}" y2="${y}"/>`;
+      svg += `<text x="${PAD.l - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${esc(text(f * top))}</text>`;
+    }
+    svg += `<g${this.hover >= 0 ? ' class="hovering"' : ''}>`;
+    values.forEach((v, i) => {
+      const x = PAD.l + (i + 0.5) * column;
+      svg += `<text x="${x.toFixed(1)}" y="${h - 5}" text-anchor="middle">${names[i].slice(0, 3)}</text>`;
+      if (v == null) return;
+      const bh = v ? Math.max((v / top) * plotH, 1) : 0;
+      svg += `<rect class="bar${i === this.hover ? ' on' : ''}" x="${(x - bw / 2).toFixed(1)}" y="${(bottom - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2"/>`;
+      svg += `<text class="value" x="${x.toFixed(1)}" y="${(bottom - bh - 5).toFixed(1)}" text-anchor="middle">${esc(text(v))}</text>`;
+    });
+    svg += '</g>';
+    const none = values.every((v) => v == null);
+    if (none) svg += `<text class="hint" x="${PAD.l + plotW / 2}" y="${PAD.t + plotH / 2}" text-anchor="middle">No full day with statistics yet</text>`;
+    this.plot.innerHTML = `${svg}</svg>`;
+
+    let i = this.hover;
+    if (i < 0 && !none) i = values.reduce((best, v, j) => (v != null && (best < 0 || v > values[best]) ? j : best), -1);
+    if (i < 0) {
+      this.readout.textContent = '';
+      this.list.textContent = '';
+      return;
+    }
+    const days = this.data[i].days;
+    const behind = days.length ? `${text(values[i])} · ${days.length} ${days.length === 1 ? 'day' : 'days'}` : 'no data';
+    this.readout.innerHTML = `<span class="when">${this.hover < 0 ? 'busiest ' : ''}${names[i]}</span>${esc(behind)}`;
+    this.list.innerHTML = days.map((d) => {
+      const [, month, day] = d.date.split('-');
+      return `<li>${esc(`${day}.${month}.`)}<span class="legend-num">${esc(count(d.reports))}</span></li>`;
+    }).join('');
+  }
+}
+
 // markSections marks the sidebar's link to the section being read: the last one whose start has
 // passed the top of the screen, or the one just clicked while it is in sight (the last sections
 // can't scroll up to the top: the page ends). On narrow screens, where the links are a row, it
@@ -831,12 +922,100 @@ function showRefreshes() {
   });
 }
 
+// What a fetch under Manage changes on the page. The headings stay: markSections knows them.
+const LIVE = ['.side a[href="#health"]', '#part-health', '#live-status', '#live-logs', '#refreshes', '#live-photos', '#live-fetch', '#live-retry'];
+
+// manage makes the buttons under Manage work: a click starts the fetch on the server, and once
+// nothing is running any more, the parts of the page that show its results are replaced.
+function manage() {
+  const root = document.getElementById('manage');
+  const status = root.querySelector('.manage-status');
+  let asked = null; // the button clicked last: { what, target, name }
+  let watching = false;
+
+  const setBusy = (state) => {
+    for (const b of root.querySelectorAll('button[data-do]')) b.disabled = state[b.dataset.do] || 'off' in b.dataset;
+  };
+  // outcome says how what was asked for went, from the page's new contents.
+  const outcome = (asked) => {
+    if (!asked) return '';
+    const left = root.querySelectorAll(asked.what === 'photos' ? 'tr[data-photo]' : 'tr[data-failed]');
+    const row = [...root.querySelectorAll('tr[data-row]')].find((r) => asked.what === 'refresh' && r.dataset.row === asked.target);
+    if (row) return `${asked.name}: ${row.querySelector('.result').textContent}`;
+    return left.length ? `Done: ${left.length} still failing` : 'Done: nothing is failing';
+  };
+  // watch waits until nothing is running, then shows the results.
+  async function watch() {
+    if (watching) return;
+    watching = true;
+    try {
+      let waited = false;
+      for (;;) {
+        const response = await fetch('/admin/manage.json', { cache: 'no-store', credentials: 'same-origin' });
+        if (!response.ok) throw new Error(response.status);
+        const state = await response.json();
+        setBusy(state);
+        if (!state.refresh && !state.photos) break;
+        waited = true;
+        status.textContent = asked ? `Fetching ${asked.name}…` : 'A refresh is running…';
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      }
+      const done = asked;
+      if (!waited && !done) return;
+      const response = await fetch('/admin', { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error(response.status);
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      for (const selector of LIVE) document.querySelector(selector).replaceChildren(...page.querySelector(selector).childNodes);
+      status.textContent = outcome(done);
+      if (done && document.activeElement === document.body) {
+        [...root.querySelectorAll('button[data-do]')].find((b) => b.dataset.do === done.what && b.dataset.target === done.target)?.focus({ preventScroll: true });
+      }
+      if (asked === done) asked = null;
+    } catch {
+      status.textContent = 'The server did not answer: reload the page';
+      asked = null;
+    } finally {
+      watching = false;
+    }
+    if (asked) watch(); // clicked while the results came in
+  }
+
+  root.addEventListener('click', async (e) => {
+    const button = e.target.closest('button[data-do]');
+    if (!button || button.disabled) return;
+    const { do: what, target } = button.dataset;
+    const row = button.closest('tr');
+    const name = row ? row.cells[0].textContent : target === 'all' && what === 'refresh' ? 'everything' : 'all failed';
+    const text = button.textContent;
+    setBusy({ [what]: true });
+    button.textContent = 'Fetching…';
+    try {
+      const response = await fetch(`/admin/${what}`, { method: 'POST', body: new URLSearchParams({ target }), credentials: 'same-origin' });
+      // 409: something else is running already, or what was failing isn't any more. 429: too
+      // many fetches in a short time.
+      if (!response.ok && response.status !== 409 && response.status !== 429) throw new Error(response.status);
+      asked = response.ok ? { what, target, name } : null;
+      if (!response.ok) button.textContent = text;
+      status.textContent = response.ok ? `Fetching ${name}…` : `Not started: ${(await response.text()).trim()}`;
+    } catch {
+      button.textContent = text;
+      status.textContent = 'The server did not answer: reload the page';
+      setBusy({});
+      return;
+    }
+    watch();
+  });
+  watch(); // a refresh may be running already
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   markSections();
   showRefreshes();
+  manage();
   const timelines = [...document.querySelectorAll('[data-timeline]')].map((el) => new Timeline(el));
   const features = timelines.find((t) => t.root.dataset.source === 'features');
   if (features) pickFeature(features);
+  const weekdays = new WeekdayChart(document.querySelector('.weekdays'));
   const infos = timelines.map((t) => t.info);
   let updated = null;
   async function load() {
@@ -848,6 +1027,7 @@ document.addEventListener('DOMContentLoaded', () => {
         t.raw = data[t.root.dataset.source || t.root.dataset.timeline];
         t.setData(t.pick ? t.pick(t.raw) : t.raw);
       }
+      weekdays.setData(data.weekdays);
       updated = data.now;
     } catch {
       // E.g. the Cloudflare Access login ran out: the page must be loaded again.

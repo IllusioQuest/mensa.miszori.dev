@@ -174,6 +174,19 @@ func TestBrokenFile(t *testing.T) {
 	}
 }
 
+func TestMaxRuns(t *testing.T) {
+	m, err := Open(filepath.Join(t.TempDir(), "monitor.json"), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxRuns + 5 {
+		m.RecordRun(Run{Start: time.Now(), Took: time.Duration(i), Manual: true, Only: []string{"a"}})
+	}
+	if runs := m.Snapshot().Runs; len(runs) != maxRuns || runs[maxRuns-1].Took != maxRuns+4 {
+		t.Errorf("%d runs kept, want the latest %d", len(runs), maxRuns)
+	}
+}
+
 func TestLogRing(t *testing.T) {
 	var out bytes.Buffer
 	ring := NewLogRing(slog.NewTextHandler(&out, nil))
@@ -193,6 +206,10 @@ func TestLogRing(t *testing.T) {
 	}
 	if got[1].Level != slog.LevelWarn || got[1].Attrs != "part=photos err=timeout" {
 		t.Errorf("older entry %+v", got[1])
+	}
+	log.Error("long", "err", strings.Repeat("ä", maxAttrs))
+	if e := ring.Entries()[0]; len(e.Attrs) > maxAttrs+10 || len(e.Field("err")) > maxAttrs+10 || !strings.HasSuffix(e.Attrs, "ä…") {
+		t.Errorf("a long error is kept with %d bytes", len(e.Attrs))
 	}
 	for range keepLogs + 10 {
 		log.Error("again")

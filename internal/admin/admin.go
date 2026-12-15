@@ -1,6 +1,7 @@
 // Package admin serves /admin: a page for the site's operator showing what happens behind the
 // scenes: the server's load, the menu refreshes, the photo downloads and the latest warnings
-// and errors (see package monitor), and the anonymous usage statistics.
+// and errors (see package monitor), and the anonymous usage statistics. Its buttons fetch menus
+// and photos again (manage.go).
 //
 // It is meant to sit behind Cloudflare Access, which asks for the login; every request is
 // checked for Access's signed token as well (see Access). Without Access configured, main.go
@@ -18,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"mensaplan/internal/catalog"
@@ -47,8 +49,13 @@ type Page struct {
 	StaleAfter    time.Duration // as in web.Server: when a source counts as stale
 	// Access checks the Cloudflare Access token. Nil means no check: only for local
 	// development (ADMIN_DEV=1, see main.go).
-	Access *Access
-	Log    *slog.Logger
+	Access  *Access
+	Fetcher Fetcher // optional: without it, Manage has no buttons for the menus
+	Log     *slog.Logger
+
+	retrying atomic.Int32 // photos being downloaded again (retryPhotos)
+	fetches  limiter
+	refused  refusals
 }
 
 func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -58,10 +65,16 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if _, err := p.Access.Check(r); err != nil {
 			// Cloudflare turns away anyone not logged in, so a refused request reached the
 			// server some other way: worth a warning.
-			p.Log.Warn("admin page refused", "err", err)
+			if n := p.refused.add(time.Now()); n > 0 {
+				p.Log.Warn("admin page refused", "requests", n, "err", err)
+			}
 			http.Error(w, "Forbidden", http.StatusForbidden)
 			return
 		}
+	}
+	if r.Method == http.MethodPost {
+		p.act(w, r)
+		return
 	}
 	switch r.URL.Path {
 	case "/admin":
@@ -78,6 +91,8 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/admin/data.json":
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(p.data())
+	case "/admin/manage.json":
+		p.progress(w)
 	case "/admin/admin.css", "/admin/admin.js":
 		http.ServeFileFS(w, r, files, strings.TrimPrefix(r.URL.Path, "/admin/"))
 	default:
@@ -101,6 +116,9 @@ type view struct {
 	Photos        photoView
 	Usage         usageView
 	Logs          []logRow
+	CanFetch      bool     // there is a Fetcher
+	Targets       []target // what Manage can fetch
+	Failing       []target // those whose latest fetch failed
 }
 
 type usageView struct {
@@ -155,6 +173,8 @@ type runRow struct {
 	OK, Empty, Failed          int
 	Fetched, Cached, DFailed   int
 	Status                     string
+	Error                      string // ETH's and FOOD2050's errors in full: the table cuts them
+	Manual                     bool   // started under Manage
 	Cells                      []cell // ETH, then each menu page: shown when the row is clicked
 }
 
@@ -175,11 +195,6 @@ type photoRow struct {
 	Key, URL, Err, When string
 }
 
-type logRow struct {
-	Time, Level, Message, Attrs string
-	Status                      string
-}
-
 // view collects what the page shows. refreshes is the page of the table of refreshes, from 1.
 func (p *Page) view(refreshes int) view {
 	snap := p.Monitor.Snapshot()
@@ -191,18 +206,17 @@ func (p *Page) view(refreshes int) view {
 		Uptime:        duration(now.Sub(snap.Started)),
 	}
 	v.Sources, v.Empty = p.sources(now)
-	v.Tiles = p.tiles(snap, now)
+	v.CanFetch, v.Targets = p.Fetcher != nil, p.targets(snap, now)
+	v.Failing = failing(v.Targets)
+	v.Tiles = p.tiles(snap, now, len(v.Failing))
 	v.Days = p.days(snap, now)
 	v.Runs = p.runs(snap, refreshes)
 	v.Photos = p.photos(now)
 	v.Usage = p.usage(snap, now)
 	if p.Monitor.Logs != nil {
-		for _, e := range p.Monitor.Logs.Entries() {
-			status := "warning"
-			if e.Level >= slog.LevelError {
-				status = "critical"
-			}
-			v.Logs = append(v.Logs, logRow{Time: when(e.Time.In(p.Zone), now), Level: e.Level.String(), Message: e.Message, Attrs: e.Attrs, Status: status})
+		entries := p.Monitor.Logs.Entries()
+		v.Logs = p.logRows(entries, now)
+		for _, e := range entries {
 			if e.Level >= slog.LevelError && now.Sub(e.Time) < 24*time.Hour {
 				v.Problems = true
 			}
@@ -235,8 +249,9 @@ func (p *Page) sources(now time.Time) ([]source, []string) {
 	return out, p.Store.Empty()
 }
 
-// tiles are the headline numbers, all over the last 24 hours.
-func (p *Page) tiles(snap monitor.Snapshot, now time.Time) []tile {
+// tiles are the headline numbers, all over the last 24 hours. failing is how many targets
+// failed when they were last fetched.
+func (p *Page) tiles(snap monitor.Snapshot, now time.Time, failing int) []tile {
 	since := now.Add(-24 * time.Hour).Unix()
 	var requests, pages, errors int
 	var pageTime monitor.Histogram
@@ -272,17 +287,22 @@ func (p *Page) tiles(snap monitor.Snapshot, now time.Time) []tile {
 	if last != nil {
 		tiles = append(tiles, tile{Label: "Memory", Value: mib(float64(last.Memory)), Note: fmt.Sprintf("heap %s, %d goroutines", mib(float64(last.Heap)), last.Goroutines)})
 	}
-	if n := len(snap.Runs); n > 0 {
-		r := snap.Runs[n-1]
+	// The last refresh of everything. What failed in it and has been fetched since isn't
+	// failing any more.
+	for _, r := range slices.Backward(snap.Runs) {
+		if len(r.Only) > 0 {
+			continue
+		}
 		t := tile{Label: "Last refresh", Value: duration(now.Sub(r.Start)) + " ago", Note: "took " + duration(r.Took), Status: "good"}
-		if r.Failed() {
-			t.Status, t.Note = "critical", "with failures; took "+duration(r.Took)
+		if failing > 0 {
+			t.Status, t.Note = "critical", fmt.Sprintf("%d failing; took %s", failing, duration(r.Took))
 		}
 		tiles = append(tiles, t)
+		break
 	}
-	failing := len(p.Photos.Status().Failures)
-	t := tile{Label: "Failing photos", Value: count(failing), Note: "on the menus now", Status: "good"}
-	if failing > 0 {
+	photos := len(p.Photos.Status().Failures)
+	t := tile{Label: "Failing photos", Value: count(photos), Note: "on the menus now", Status: "good"}
+	if photos > 0 {
 		t.Status = "warning"
 	}
 	return append(tiles, t)
@@ -316,10 +336,20 @@ func (p *Page) runs(snap monitor.Snapshot, page int) runsView {
 	for i := newest; i >= 0 && i > newest-runsPerPage; i-- {
 		r := snap.Runs[i]
 		row := runRow{Start: r.Start.In(p.Zone).Format("Mon 02.01. 15:04"), Took: duration(r.Took), ETH: "ok", Food2050: r.Food2050,
-			Fetched: r.DetailsFetched, Cached: r.DetailsCached, DFailed: r.DetailsFailed, Status: "good", Cells: p.cells(r)}
+			Fetched: r.DetailsFetched, Cached: r.DetailsCached, DFailed: r.DetailsFailed, Status: "good", Manual: r.Manual, Cells: p.cells(r)}
 		if r.ETH != "" {
 			row.ETH = r.ETH
+		} else if !r.Includes(monitor.TargetETH) {
+			row.ETH = "–"
 		}
+		var errs []string
+		if r.ETH != "" {
+			errs = append(errs, "ETH: "+r.ETH)
+		}
+		if r.Food2050 != "" {
+			errs = append(errs, "FOOD2050: "+r.Food2050)
+		}
+		row.Error = strings.Join(errs, "; ")
 		for _, pg := range r.Pages {
 			switch pg.Result {
 			case monitor.PageOK:
@@ -341,18 +371,21 @@ func (p *Page) runs(snap monitor.Snapshot, page int) runsView {
 // cells are the results of one refresh: ETH's, then each menu page's in the catalog's order.
 func (p *Page) cells(r monitor.Run) []cell {
 	ok := cell{Class: "good", Status: "open", Text: "ok"}
+	none := cell{Class: "none", Text: "not in this refresh"}
 	failed := func(err string) cell {
 		return cell{Class: "critical", Symbol: "✕", Status: "closed", Text: "failed: " + err}
 	}
 	eth := ok
 	if r.ETH != "" {
 		eth = failed(r.ETH)
+	} else if !r.Includes(monitor.TargetETH) {
+		eth = none
 	}
 	eth.Name = "ETH (all canteens)"
 	cells := []cell{eth}
 	for _, c := range p.Catalog.Canteens {
 		for _, page := range c.Food2050 {
-			cl := cell{Class: "none", Text: "not in this refresh"}
+			cl := none
 			for _, pg := range r.Pages {
 				if pg.Canteen != c.ID || pg.Meal != page.Meal {
 					continue
@@ -572,6 +605,22 @@ type chartData struct {
 	Usage    usageData   `json:"usage"`
 	Clock    clockData   `json:"clock"`
 	Features featureData `json:"features"`
+	Weekdays []weekday   `json:"weekdays"` // Monday to Sunday
+}
+
+// weekdayWeeks is how many weeks back the averages per weekday go.
+const weekdayWeeks = 4
+
+// weekday is the average number of usage reports on one day of the week, over its days in the
+// last weekdayWeeks weeks, newest first. Average is null without any.
+type weekday struct {
+	Average *float64     `json:"average"`
+	Days    []dayReports `json:"days"`
+}
+
+type dayReports struct {
+	Date    string `json:"date"` // YYYY-MM-DD, in Zurich
+	Reports int    `json:"reports"`
 }
 
 // featureData is, for each field of the usage reports, how many reports had each of its
@@ -662,6 +711,8 @@ func (p *Page) data() chartData {
 		}
 	}
 
+	d.Weekdays = weekdays(snap, now)
+
 	d.Clock.Reports = make([]int, 24*6)
 	for i := range 7 {
 		for key, n := range snap.Days[now.AddDate(0, 0, -i).Format(time.DateOnly)].Usage {
@@ -671,6 +722,44 @@ func (p *Page) data() chartData {
 		}
 	}
 	return d
+}
+
+// weekdays averages the usage reports per weekday, over full days only: today isn't over, and
+// the first day with reports began before the statistics were turned on. Days on which the
+// server wasn't running at all are left out; days it ran without a report count as 0.
+func weekdays(snap monitor.Snapshot, now time.Time) []weekday {
+	first := ""
+	for date, d := range snap.Days {
+		if d.Usage["reports"] > 0 && (first == "" || date < first) {
+			first = date
+		}
+	}
+	out := make([]weekday, 7)
+	for i := range out {
+		out[i].Days = []dayReports{}
+	}
+	if first == "" {
+		return out
+	}
+	for i := 1; i <= 7*weekdayWeeks; i++ {
+		day := now.AddDate(0, 0, -i)
+		date := day.Format(time.DateOnly)
+		if d, ok := snap.Days[date]; ok && date > first {
+			w := &out[(int(day.Weekday())+6)%7]
+			w.Days = append(w.Days, dayReports{Date: date, Reports: d.Usage["reports"]})
+		}
+	}
+	for i := range out {
+		if n := len(out[i].Days); n > 0 {
+			total := 0
+			for _, d := range out[i].Days {
+				total += d.Reports
+			}
+			average := float64(total) / float64(n)
+			out[i].Average = &average
+		}
+	}
+	return out
 }
 
 // usageData builds the browsers and requests in 10-minute slots (see usageData). minutes is

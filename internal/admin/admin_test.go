@@ -7,14 +7,19 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"html"
+	"io"
 	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -354,6 +359,282 @@ func TestUsageChange(t *testing.T) {
 	delete(snap.Days, day(7))
 	if v := (&Page{}).usage(snap, now); v.Change != "" || v.Shares[0].Change != "" {
 		t.Errorf("change without a week before: %q, %q", v.Change, v.Shares[0].Change)
+	}
+}
+
+// fakeFetcher notes what it is asked to fetch.
+type fakeFetcher struct {
+	asked [][]string
+	busy  bool
+}
+
+func (f *fakeFetcher) Fetch(only []string) error {
+	if f.busy {
+		return errors.New("busy")
+	}
+	f.asked = append(f.asked, only)
+	return nil
+}
+func (f *fakeFetcher) Busy() bool { return f.busy }
+
+func TestManage(t *testing.T) {
+	mon, err := monitor.Open(filepath.Join(t.TempDir(), "monitor.json"), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := menu.Open(filepath.Join(t.TempDir(), "menus.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	two := []catalog.Food2050Page{{Meal: "lunch"}, {Meal: "dinner"}}
+	cat := &catalog.Catalog{Canteens: []catalog.Canteen{{ID: "a", Name: "A", Food2050: two}, {ID: "eth-one", Name: "An ETH canteen", ETH: 9},
+		{ID: "b", Name: "B", Food2050: two}, {ID: "new", Name: "New", Food2050: two}}}
+	pages := func(canteen, lunch, dinner string) []monitor.Page {
+		return []monitor.Page{{Canteen: canteen, Meal: "lunch", Result: lunch, Err: "why"}, {Canteen: canteen, Meal: "dinner", Result: dinner, Err: "why"}}
+	}
+	ago := func(minutes int) time.Time { return time.Now().Add(-time.Duration(minutes) * time.Minute) }
+	mon.RecordRun(monitor.Run{Start: ago(30), ETH: "timeout", Pages: append(pages("a", monitor.PageFailed, monitor.PageFailed), pages("b", monitor.PageOK, monitor.PageEmpty)...)})
+	fetcher := &fakeFetcher{}
+	p := &Page{Monitor: mon, Photos: &photos.Handler{Dir: t.TempDir(), Lookup: store.PhotoURL}, Store: store, Catalog: cat, Zone: time.UTC,
+		StaleAfter: time.Hour, Fetcher: fetcher, Log: slog.New(slog.DiscardHandler)}
+	now := func() string {
+		snap := mon.Snapshot()
+		var out []string
+		for _, t := range p.targets(snap, snap.Now) {
+			out = append(out, t.ID+"="+t.Text)
+		}
+		return strings.Join(out, "; ")
+	}
+	if got, want := now(), "eth=failed: timeout; a=failed: why; b=no dishes for dinner in any week; new=not fetched yet"; got != want {
+		t.Errorf("targets: %s, want %s", got, want)
+	}
+
+	post := func(path, target string, header ...string) int {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader("target="+target))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if len(header) == 2 {
+			r.Header.Set(header[0], header[1])
+		}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, r)
+		return w.Code
+	}
+	for _, target := range []string{"a", "failed", "all"} {
+		if code := post("/admin/refresh", target, "Sec-Fetch-Site", "same-origin"); code != http.StatusAccepted {
+			t.Errorf("refresh %s: status %d", target, code)
+		}
+	}
+	if got := fmt.Sprint(fetcher.asked); got != "[[a] [eth a] []]" {
+		t.Errorf("fetched %s", got)
+	}
+	// Another website can't press the buttons with the operator's login.
+	for _, h := range [][]string{{"Sec-Fetch-Site", "cross-site"}, {"Sec-Fetch-Site", "same-site"}, {"Origin", "https://evil.example"}} {
+		if code := post("/admin/refresh", "all", h...); code != http.StatusForbidden {
+			t.Errorf("%v: status %d, want 403", h, code)
+		}
+	}
+	if code := post("/admin/photos", "all"); code != http.StatusConflict {
+		t.Errorf("photos, none failing: status %d", code)
+	}
+	if code := post("/admin/other", "all"); code != http.StatusNotFound {
+		t.Errorf("an unknown action: status %d", code)
+	}
+
+	// What was fetched again since the last refresh of everything isn't failing any more, and
+	// the part of the history it has is marked.
+	tile := func() tile {
+		v := p.view(1)
+		for _, t := range v.Tiles {
+			if t.Label == "Last refresh" {
+				return t
+			}
+		}
+		return tile{}
+	}
+	if got := tile(); got.Status != "critical" || !strings.HasPrefix(got.Note, "2 failing") || !strings.HasPrefix(got.Value, "30 min") {
+		t.Errorf("last refresh: %+v", got)
+	}
+	mon.RecordRun(monitor.Run{Start: ago(5), Manual: true, Only: []string{"eth"}})
+	mon.RecordRun(monitor.Run{Start: ago(4), Manual: true, Only: []string{"a"}, Pages: pages("a", monitor.PageOK, monitor.PageOK)})
+	if got, want := now(), "eth=ok; a=ok; b=no dishes for dinner in any week; new=not fetched yet"; got != want {
+		t.Errorf("targets after fetching: %s, want %s", got, want)
+	}
+	if got := tile(); got.Status != "good" || !strings.HasPrefix(got.Value, "30 min") {
+		t.Errorf("last refresh after fetching: %+v", got)
+	}
+	if rows := p.view(1).Runs.Rows; !rows[0].Manual || rows[0].ETH != "–" || rows[0].Cells[0].Class != "none" || rows[0].Cells[1].Class != "good" || rows[2].Manual {
+		t.Errorf("history: %+v", rows)
+	}
+	if code := post("/admin/refresh", "failed"); code != http.StatusConflict {
+		t.Errorf("refresh failed, with nothing failing: status %d", code)
+	}
+
+	fetcher.busy = true
+	if code := post("/admin/refresh", "a"); code != http.StatusConflict {
+		t.Errorf("while busy: status %d", code)
+	}
+	w := httptest.NewRecorder()
+	p.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/admin/manage.json", nil))
+	if got := strings.TrimSpace(w.Body.String()); got != `{"refresh":true,"photos":false}` {
+		t.Errorf("manage.json: %s", got)
+	}
+
+	// Without a login, nothing happens.
+	fetcher.busy, fetcher.asked = false, nil
+	p.Access = &Access{TeamDomain: "https://team.cloudflareaccess.com", AUD: "aud", now: time.Now}
+	if code := post("/admin/refresh", "all"); code != http.StatusForbidden || len(fetcher.asked) != 0 {
+		t.Errorf("without a token: status %d, fetched %v", code, fetcher.asked)
+	}
+}
+
+// Pressing the buttons again and again, by hand or by a script, starts only so many fetches;
+// without a login it starts none, and doesn't fill the list of warnings either.
+func TestFlood(t *testing.T) {
+	mon, err := monitor.Open(filepath.Join(t.TempDir(), "monitor.json"), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logs := monitor.NewLogRing(slog.NewTextHandler(io.Discard, nil))
+	cat := &catalog.Catalog{}
+	for i := range 19 {
+		cat.Canteens = append(cat.Canteens, catalog.Canteen{ID: fmt.Sprint("c", i), Food2050: []catalog.Food2050Page{{Meal: "lunch"}}})
+	}
+	var mu sync.Mutex
+	started := 0
+	p := &Page{Monitor: mon, Photos: &photos.Handler{}, Catalog: cat, Zone: time.UTC, Log: slog.New(logs),
+		Fetcher: fetchFunc(func(only []string) error {
+			mu.Lock()
+			defer mu.Unlock()
+			if started += len(only); only == nil {
+				started += 20
+			}
+			return nil
+		})}
+	flood := func(target string, n int) map[int]int {
+		codes := map[int]int{}
+		var wg sync.WaitGroup
+		for range n {
+			wg.Go(func() {
+				r := httptest.NewRequest(http.MethodPost, "/admin/refresh?target="+target, nil)
+				r.Header.Set("Cf-Access-Jwt-Assertion", "made.up."+strings.Repeat("x", 20000))
+				w := httptest.NewRecorder()
+				p.ServeHTTP(w, r)
+				mu.Lock()
+				codes[w.Code]++
+				mu.Unlock()
+			})
+		}
+		wg.Wait()
+		return codes
+	}
+
+	p.Access = &Access{TeamDomain: "https://team.cloudflareaccess.com", AUD: "aud", now: time.Now}
+	if codes := flood("all", 2000); codes[http.StatusForbidden] != 2000 || started != 0 {
+		t.Errorf("without a login: %v, %d fetched", codes, started)
+	}
+	if n := len(logs.Entries()); n != 1 {
+		t.Errorf("without a login: %d warnings, want 1", n)
+	}
+
+	p.Access = nil
+	if codes := flood("nowhere", 500); codes[http.StatusBadRequest] != 500 || started != 0 {
+		t.Errorf("an unknown source: %v, %d fetched", codes, started)
+	}
+	if codes := flood("c1", 1000); codes[http.StatusAccepted] != fetchBurst || started != fetchBurst {
+		t.Errorf("one source: %v, %d fetched, want %d", codes, started, fetchBurst)
+	}
+	if codes := flood("all", 1000); codes[http.StatusTooManyRequests] != 1000 || started != fetchBurst {
+		t.Errorf("everything, after that: %v, %d fetched", codes, started)
+	}
+	// With time, there can be more again, but never more than fetchBurst at once.
+	now := time.Now()
+	if wait := p.fetches.take(20, now.Add(210*time.Second)); wait != 0 {
+		t.Errorf("everything 3.5 minutes later: wait %v", wait)
+	}
+	var l limiter
+	if l.take(1000, now) != 0 || l.take(1, now) == 0 || l.take(60, now.Add(24*time.Hour)) != 0 || l.take(1, now.Add(24*time.Hour)) == 0 {
+		t.Error("the limit doesn't fill up to fetchBurst and no further")
+	}
+}
+
+type fetchFunc func(only []string) error
+
+func (f fetchFunc) Fetch(only []string) error { return f(only) }
+func (f fetchFunc) Busy() bool                { return false }
+
+func TestLogRows(t *testing.T) {
+	now := time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC)
+	const down = "FOOD2050 refresh failed, keeping previous menus"
+	entry := func(secondsAgo int, level slog.Level, message string, fields ...string) monitor.LogEntry {
+		e := monitor.LogEntry{Time: now.Add(-time.Duration(secondsAgo) * time.Second), Level: level, Message: message, Attrs: strings.Join(fields, " ")}
+		for i := 0; i < len(fields); i += 2 {
+			e.Fields = append(e.Fields, monitor.Field{Key: fields[i], Value: fields[i+1]})
+		}
+		return e
+	}
+	// Newest first: a refresh whose requests each time out, with another warning among them,
+	// then the refresh an hour before.
+	rows := (&Page{Zone: time.UTC}).logRows([]monitor.LogEntry{
+		entry(10, slog.LevelWarn, down, "canteen", "b", "week", "2026-12-21", "err", "Get x?b: context deadline exceeded"),
+		entry(40, slog.LevelWarn, "something else"),
+		entry(100, slog.LevelWarn, down, "canteen", "b", "week", "2026-12-14", "err", "Get x?a: context deadline exceeded"),
+		entry(160, slog.LevelWarn, down, "canteen", "a", "week", "2026-12-14", "err", "Get y: context deadline exceeded"),
+		entry(170, slog.LevelError, down), // another level: not the same
+		entry(3600, slog.LevelWarn, down, "canteen", "a", "week", "2026-12-14", "err", "Get y: 503 Service Unavailable"),
+		entry(3610, slog.LevelWarn, down, "canteen", "a", "week", "2026-12-21", "err", "Get y: EOF"),
+		entry(9000, slog.LevelError, "photo download failed", "key", "k1", "err", "photo: a"),
+		entry(9001, slog.LevelError, "photo download failed", "key", "k2", "err", "photo: b"),
+		entry(9002, slog.LevelError, "photo download failed", "key", "k3", "err", "photo: c"),
+	}, now)
+	var got []string
+	for _, r := range rows {
+		got = append(got, fmt.Sprintf("%s %s %d %s", r.Time, r.Status, len(r.Entries), r.Summary))
+	}
+	want := []string{
+		"11:59:50 warning 3 2 canteens, 2 weeks: context deadline exceeded",
+		"11:59:20 warning 0 ",
+		"11:57:10 critical 0 ",
+		"11:00:00 warning 2 canteen a, 2 weeks: 503 Service Unavailable; EOF",
+		"09:30:00 critical 3 3 photos: 3 different errors",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestWeekdays(t *testing.T) {
+	zone, _ := time.LoadLocation("Europe/Zurich")
+	now := time.Date(2026, 12, 14, 12, 0, 0, 0, zone) // a Monday
+	snap := monitor.Snapshot{Days: map[string]monitor.Day{}}
+	if w := weekdays(snap, now); len(w) != 7 || w[0].Average != nil || w[0].Days == nil {
+		t.Errorf("without statistics: %+v", w)
+	}
+	set := func(back, reports int) {
+		snap.Days[now.AddDate(0, 0, -back).Format(time.DateOnly)] = monitor.Day{Usage: map[string]int{"reports": reports}}
+	}
+	set(0, 1000)  // today: not over
+	set(7, 30)    // Mondays
+	set(14, 41)   //
+	set(28, 10)   // the last day 4 weeks back; 21 days back, the server didn't run
+	set(35, 1000) // too old
+	set(1, 0)     // a Sunday without a report
+	w := weekdays(snap, now)
+	if a := w[0].Average; a == nil || *a != 27 || len(w[0].Days) != 3 || w[0].Days[0] != (dayReports{"2026-12-07", 30}) {
+		t.Errorf("Mondays: %+v", w[0])
+	}
+	if a := w[6].Average; a == nil || *a != 0 || len(w[6].Days) != 1 {
+		t.Errorf("Sundays: %+v", w[6])
+	}
+	if w[1].Average != nil {
+		t.Errorf("Tuesdays, without any: %+v", w[1])
+	}
+
+	// Statistics turned on 14 days back, during the day: that day and those before, with the
+	// server running but no reports, don't count.
+	delete(snap.Days, now.AddDate(0, 0, -35).Format(time.DateOnly))
+	set(28, 0)
+	if w := weekdays(snap, now); len(w[0].Days) != 1 || *w[0].Average != 30 {
+		t.Errorf("Mondays after the statistics began: %+v", w[0])
 	}
 }
 

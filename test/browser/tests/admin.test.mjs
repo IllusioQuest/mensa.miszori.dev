@@ -2,7 +2,7 @@
 // and scrolled together.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DESKTOP, inEachBrowser, launch } from './helpers.mjs';
+import { DESKTOP, PHONE, inEachBrowser, launch } from './helpers.mjs';
 
 const load = '[data-timeline="minutes"]';
 const info = (page) => page.textContent(`${load} .tl-info`);
@@ -142,6 +142,137 @@ inEachBrowser((t) => {
       await turn('newer', 'Page 2 of 3');
       await turn('newer', 'Page 1 of 3');
       assert.equal(await rows.nth(0).textContent(), newest);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('the weekday chart shows the average per weekday, and the days behind it', async () => {
+    const s = await launch(t, DESKTOP);
+    try {
+      await s.page.goto(`${t.site.url}/admin`);
+      await s.page.waitForSelector('.weekdays .plot svg');
+      // The test site's last four Mondays: 14, 10, 10 and 10 reports, and so on.
+      assert.deepEqual(await s.page.$$eval('.weekdays .value', (els) => els.map((el) => el.textContent)), ['11', '21', '31', '41', '51', '61', '71']);
+      const readout = () => s.page.textContent('.weekdays .readout');
+      const days = () => s.page.$$eval('.weekdays .legend .legend-num', (els) => els.map((el) => el.textContent));
+      assert.equal(await readout(), 'busiest Sunday71 · 4 days');
+      const plot = await s.page.locator('.weekdays .plot').boundingBox();
+      await s.page.locator('.weekdays .plot').hover({ position: { x: 60, y: plot.height / 2 } });
+      assert.equal(await readout(), 'Monday11 · 4 days');
+      assert.deepEqual(await days(), ['14', '10', '10', '10']);
+      await s.page.locator('#h-weekdays').hover();
+      assert.equal(await readout(), 'busiest Sunday71 · 4 days');
+      await s.page.focus('.weekdays .plot');
+      await s.page.keyboard.press('ArrowRight');
+      await s.page.keyboard.press('ArrowRight');
+      assert.equal(await readout(), 'Tuesday21 · 4 days');
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('warnings of the same kind share a line, which opens to show each', async () => {
+    const s = await launch(t, DESKTOP);
+    try {
+      await s.page.goto(`${t.site.url}/admin`);
+      const lines = s.page.locator('#live-logs tbody tr');
+      assert.equal(await lines.count(), 2);
+      assert.match(await lines.nth(0).textContent(), /FOOD2050 refresh failed, keeping previous menus 57× 19 canteens, 3 weeks: server misbehaving/);
+      assert.equal(await s.page.locator('.log-group li').first().isVisible(), false);
+      await lines.nth(0).locator('summary').click();
+      assert.equal(await s.page.locator('.log-group li').count(), 57);
+      assert.equal(await s.page.locator('.log-group li').first().isVisible(), true);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  const HUGE = { viewport: { width: 2547, height: 1172 } };
+  for (const [name, device] of [['a huge screen', HUGE], ['a wide screen', DESKTOP], ['a phone', PHONE]]) {
+    test(`a long error doesn't make the page wider, and can be read in full, on ${name}`, async () => {
+      const s = await launch(t, device);
+      try {
+        await s.page.goto(`${t.site.url}/admin`);
+        const widths = () => s.page.evaluate(() => {
+          const scroll = document.querySelector('#refreshes .scroll');
+          return { page: document.documentElement.scrollWidth - document.documentElement.clientWidth, table: scroll.scrollWidth };
+        });
+        const row = s.page.locator('#refreshes tr.run').nth(1);
+        const before = await widths();
+        assert.equal(before.page, 0);
+        if (device !== PHONE) {
+          // Every table with texts of any length fits, also with all that can be opened open.
+          await s.page.$$eval('details', (all) => all.forEach((d) => { d.open = true; }));
+          const wide = await s.page.$$eval('#health .scroll, #manage .scroll', (all) => all.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.querySelector('caption').textContent));
+          assert.deepEqual(wide, [], 'tables wider than the page');
+        }
+        // On a huge screen the width is fixed, whatever is on the page: here also a long line of
+        // words, like the list of failing canteens when all of them fail.
+        const main = () => s.page.$eval('main', (el) => el.getBoundingClientRect().width);
+        const width = await main();
+        if (device === HUGE) assert.equal(width, 1400);
+        await s.page.$eval('#live-status .notice-line', (el) => { el.append(' Mensa'.repeat(800)); });
+        assert.equal(await main(), width, 'a long line made the page wider');
+        assert.equal((await widths()).page, 0);
+        const line = await s.page.locator('#refreshes tr.run').nth(2).boundingBox();
+        assert.equal((await row.boundingBox()).height, line.height, 'the error takes more than its one line');
+        await row.locator('button').click();
+        const shown = s.page.locator('#refreshes tr.run-pages:not([hidden])');
+        assert.match(await shown.locator('.run-error').textContent(), /^ETH: eth: english menus: .* \(the end\)$/);
+        await shown.locator('.cell').first().hover();
+        assert.match(await shown.locator('.strip-readout').textContent(), /\(the end\)$/);
+        assert.deepEqual(await widths(), before);
+        for (const part of ['.run-error', '.strip-readout span']) {
+          const box = await shown.locator(part).boundingBox();
+          assert.ok(box.x >= 0 && box.x + box.width <= device.viewport.width, `${part} is cut off`);
+        }
+      } finally {
+        await s.close();
+      }
+    });
+  }
+
+  test('Manage fetches a failed canteen again, and shows the result everywhere', async () => {
+    const s = await launch(t, DESKTOP);
+    try {
+      await s.page.goto(`${t.site.url}/admin`);
+      const status = () => s.page.textContent('.manage-status');
+      const finished = (text) => s.page.waitForFunction((want) => document.querySelector('.manage-status').textContent === want, text);
+      const failed = s.page.locator('#manage button[data-target="failed"]');
+      const row = s.page.locator('#manage tr[data-failed]');
+      assert.equal(await row.count(), 1);
+      assert.match(await row.textContent(), /^Untere Mensafailed: 503 Service Unavailable/);
+      assert.equal(await failed.textContent(), 'Fetch all failed (1)');
+      assert.match(await s.page.textContent('#live-status'), /Failing Untere Mensa/);
+
+      await row.locator('button').click();
+      await s.page.waitForFunction(() => [...document.querySelectorAll('#manage button[data-do="refresh"]')].every((b) => b.disabled));
+      await finished('Untere Mensa: ok');
+      assert.equal(await row.count(), 0);
+      assert.equal(await failed.isDisabled(), true, 'nothing is left to fetch again');
+      assert.equal(await s.page.locator('#manage tr[data-row] button:disabled').count(), 0);
+      assert.doesNotMatch(await s.page.textContent('#live-status'), /Failing Untere Mensa/);
+      // The history has it as a row of its own, with only that canteen's cells.
+      const latest = s.page.locator('#refreshes tr.run').first();
+      assert.match(await latest.textContent(), /manual/);
+      await latest.click();
+      const cells = '#refreshes tr.run-pages:not([hidden]) .cell';
+      assert.deepEqual(await s.page.$$eval(`${cells}.good`, (all) => all.map((c) => c.dataset.name)), ['Untere Mensa · lunch', 'Untere Mensa · dinner']);
+      assert.equal(await s.page.locator(`${cells}.none`).count(), 20);
+
+      await s.page.click('#manage button[data-target="all"]');
+      await finished('Done: nothing is failing');
+      // With a refresh running already, the page says so once loaded, and offers the buttons after.
+      await s.page.evaluate(() => fetch('/admin/refresh', { method: 'POST', body: new URLSearchParams({ target: 'all' }) }));
+      await s.page.reload();
+      await finished('A refresh is running…');
+      await finished('');
+      assert.equal(await s.page.locator('#manage tr[data-row] button:disabled').count(), 0);
+      assert.equal(await status(), '');
       assert.deepEqual(s.errors, []);
     } finally {
       await s.close();

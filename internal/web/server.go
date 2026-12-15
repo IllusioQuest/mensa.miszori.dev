@@ -100,6 +100,7 @@ func (s *Server) Handler() http.Handler {
 	if s.Admin != nil {
 		mux.Handle("GET /admin", s.Admin)
 		mux.Handle("GET /admin/", s.Admin)
+		mux.Handle("POST /admin/", s.Admin) // the buttons under Manage
 	}
 	return securityHeaders(mux)
 }

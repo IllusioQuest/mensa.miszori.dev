@@ -37,6 +37,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"hash/fnv"
@@ -56,6 +57,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"mensaplan/internal/admin"
@@ -116,12 +118,17 @@ func main() {
 		Catalog: cat, Store: store, Zone: zone, Log: logger, Release: "test",
 		Photos: photoHandler, StaleAfter: 6 * time.Hour,
 	}
+	if err := writeHistory(filepath.Join(dir, "monitor.json"), zone); err != nil {
+		log.Fatal(err)
+	}
 	mon, err := monitor.Open(filepath.Join(dir, "monitor.json"), zone)
 	if err != nil {
 		log.Fatal(err)
 	}
 	mon.Sample()
 	recordRuns(mon, cat)
+	mon.Logs = monitor.NewLogRing(slog.NewTextHandler(io.Discard, nil)) // not DiscardHandler: it takes no records at all
+	logProblems(slog.New(mon.Logs), cat)
 	// One usage report today, for the admin page's table: in English, nothing starred.
 	mon.CountUsage(map[string]string{"app": "no", "lang": "en", "theme": "system", "stars": "0", "favourites": "0"})
 	t := &controls{store: store, catalog: cat, photoSource: source.URL}
@@ -129,6 +136,7 @@ func main() {
 	site.Admin = &admin.Page{
 		Monitor: mon, Photos: photoHandler, Store: store, Catalog: cat, Zone: zone, Release: "test",
 		StaticVersion: site.StaticVersion(), StaleAfter: site.StaleAfter, Log: logger,
+		Fetcher: &fetcher{mon: mon, catalog: cat},
 	}
 	t.site = mon.Middleware(site.Handler())
 
@@ -140,8 +148,71 @@ func main() {
 	log.Fatal(http.Serve(listener, t))
 }
 
+// logProblems logs what a refresh does while a source is down, and a warning with a text of 600
+// characters that can't be broken anywhere, for the admin page's list.
+func logProblems(log *slog.Logger, cat *catalog.Catalog) {
+	log.Warn("a long one", "err", strings.Repeat("x", 600))
+	for _, c := range cat.Canteens {
+		if len(c.Food2050) > 0 {
+			for _, week := range []string{"2026-12-14", "2026-12-21", "2026-12-28"} {
+				log.Warn("FOOD2050 refresh failed, keeping previous menus", "canteen", c.ID, "week", week, "err", "Get \"https://food2050.example/"+strings.Repeat(c.ID, 30)+"\": server misbehaving")
+			}
+		}
+	}
+}
+
+// fetcher stands in for the menus' refresher, for the buttons under Manage: a refresh takes half
+// a second and always goes well. It changes no menus.
+type fetcher struct {
+	mon     *monitor.Monitor
+	catalog *catalog.Catalog
+	busy    atomic.Bool
+}
+
+func (f *fetcher) Busy() bool { return f.busy.Load() }
+
+func (f *fetcher) Fetch(only []string) error {
+	if !f.busy.CompareAndSwap(false, true) {
+		return errors.New("a refresh is running already")
+	}
+	go func() {
+		defer f.busy.Store(false)
+		run := monitor.Run{Start: time.Now(), Manual: true, Only: only, Took: 500 * time.Millisecond}
+		time.Sleep(run.Took)
+		for _, c := range f.catalog.Canteens {
+			for _, p := range c.Food2050 {
+				if run.Includes(c.ID) {
+					run.Pages = append(run.Pages, monitor.Page{Canteen: c.ID, Meal: p.Meal, Result: monitor.PageOK})
+				}
+			}
+		}
+		f.mon.RecordRun(run)
+	}()
+	return nil
+}
+
+// writeHistory saves usage reports for the 35 days before today, as if the site had run then:
+// on a Monday 10, a Tuesday 20, up to 70 on a Sunday, and 4 more in the latest week.
+func writeHistory(path string, zone *time.Location) error {
+	days := map[string]monitor.Day{}
+	for i := 1; i <= 35; i++ {
+		day := time.Now().In(zone).AddDate(0, 0, -i)
+		n := 10 * ((int(day.Weekday())+6)%7 + 1)
+		if i <= 7 {
+			n += 4
+		}
+		days[day.Format(time.DateOnly)] = monitor.Day{Usage: map[string]int{"reports": n}}
+	}
+	data, err := json.Marshal(map[string]any{"version": 1, "days": days})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
+}
+
 // recordRuns records 45 refreshes for the admin page, one an hour up to now. In the latest, the
-// first menu page had no dishes and the second failed; all others went well.
+// first menu page had no dishes and the second failed; in the one before, ETH failed with a long
+// error. All others went well.
 func recordRuns(mon *monitor.Monitor, cat *catalog.Catalog) {
 	const runs = 45
 	for i := range runs {
@@ -154,6 +225,9 @@ func recordRuns(mon *monitor.Monitor, cat *catalog.Catalog) {
 		if i == runs-1 {
 			run.Pages[0].Result = monitor.PageEmpty
 			run.Pages[1].Result, run.Pages[1].Err = monitor.PageFailed, "503 Service Unavailable"
+		}
+		if i == runs-2 {
+			run.ETH = "eth: english menus: GET https://eth.example/cookpit-pub-services/v1/weeklyrotas?client-id=test&lang=en&rs-first=0&rs-size=50&valid-after=2026-12-14: " + strings.Repeat("x", 600) + " (the end)"
 		}
 		mon.RecordRun(run)
 	}

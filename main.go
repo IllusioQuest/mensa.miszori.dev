@@ -155,6 +155,7 @@ func run(log *slog.Logger, logs *monitor.LogRing) error {
 	site.Admin = adminPage(log, client, &admin.Page{
 		Monitor: mon, Photos: photoHandler, Store: store, Catalog: cat, Zone: zurich,
 		Release: site.Release, StaticVersion: site.StaticVersion(), StaleAfter: site.StaleAfter, Log: log,
+		Fetcher: refresher,
 	})
 	server := &http.Server{
 		Addr: addr, Handler: mon.Middleware(site.Handler()),

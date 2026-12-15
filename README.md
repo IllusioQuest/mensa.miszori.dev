@@ -144,7 +144,7 @@ Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄───�
 | `internal/photos/` | Downloads, resizes and caches dish photos. It serves only photos of dishes on the menus. |
 | `internal/monitor/` | Counts requests (by kind of route, status and duration), memory and CPU per minute for 7 days, and daily totals for 90 days, saved in `data/monitor.json`. Keeps the latest warnings and errors in memory. Nothing about visitors. |
 | `internal/stats/` | Receives the anonymous usage reports (`POST /api/stats`) and checks them against the fixed list of fields. |
-| `internal/admin/` | The admin page (`/admin`): the check of the Cloudflare Access token, the page in the site's design, and its charts (`admin.js`, from `/admin/data.json`), which zoom and scroll. |
+| `internal/admin/` | The admin page (`/admin`): the check of the Cloudflare Access token, the page in the site's design, its buttons that fetch menus and photos again (`manage.go`), and its charts (`admin.js`, from `/admin/data.json`), which zoom and scroll. |
 | `internal/web/` | The web server: routes, all texts in English and German, the page template, and `static/` (CSS, JavaScript, fonts). |
 | `test/browser/` | Browser tests of `app.js` and `sw.js` in Chrome and WebKit, with Playwright, and the test site they run against. |
 | `docs/` | The demo GIF; `og-image.html`, the source of the image shown when a link to the site is shared; and `launch-image.html`, the source of the images an iPhone shows while the app added to the home screen starts (`npm run launch-images` in `test/browser`). |
@@ -163,7 +163,9 @@ when it doesn't contain `"stale": []` (or `"empty": []`).
 `/admin` is the operator's page, behind a login (see [Admin page](#admin-page)): the server's
 load (requests, server errors, page time, memory and CPU over 24 hours or 7 days), the refreshes
 of the last 7 days with every menu page's result, photos whose download fails and why, totals per day for
-90 days, the anonymous usage statistics, and the latest warnings and errors. With `STATS=on`,
+90 days, the anonymous usage statistics (with the average browsers per weekday), and the latest warnings and errors. Under *Manage*, buttons fetch the menus of one canteen,
+all that failed or everything again at once, and photos whose download failed (one refresh at
+a time, and only so many in a row). With `STATS=on`,
 `POST /api/stats` receives the page's daily usage report.
 
 ## Deploying
@@ -281,13 +283,18 @@ while `DOMAIN` is unset or `localhost`.
   only once, and resizing at the same time may use at most the memory of three of the largest
   photos (counting the resizer's buffers), so photos arriving
   together can't either. An image that makes a decoder crash fails only that photo.
-- **Admin page behind two locks.** `/admin` only shows data, and changes nothing. Cloudflare
+- **Admin page behind two locks.** Cloudflare
   Access asks for the login, and the server checks Access's signed token itself (RS256,
   audience, issuer and expiry, against the team's published keys), so a request that gets
   around Cloudflare is still refused. Without Access configured, the page doesn't exist. It is
   never cached and asks search engines not to index it.
+- **Limited admin buttons.** All that `/admin` can do is fetch menus and failed photos again, only
+  from the known sources. The buttons need the same login and work only from the page itself, so
+  another website can't press them. One refresh runs at a time, and after everything was fetched
+  three times in a row, the next is possible about every 3 minutes, so even a stolen login can't
+  flood the sources. Requests without a login are logged at most once a minute.
 - **No accounts, no personal data.** Nothing on the server can be changed from outside:
-  refreshes run only on the timer. Responses from the sources are size-limited. The logs leave
+  refreshes run on the timer, or when started on the admin page. Responses from the sources are size-limited. The logs leave
   out visitors' addresses and all request headers, so nothing personal is stored. The same goes
   for `data/monitor.json`: requests are counted by kind of route, status and duration only.
 - **Locked-down containers.** The image holds only the program (distroless, about 20 MB). Both

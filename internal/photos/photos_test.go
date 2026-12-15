@@ -275,6 +275,17 @@ func TestFailedPhotoWaits(t *testing.T) {
 	if !strings.Contains(logged.String(), "500 Internal Server Error") {
 		t.Errorf("the log doesn't say why the download failed:\n%s", &logged)
 	}
+	// Retry doesn't wait.
+	if err := h.Retry("aa"); err == nil || asked != 2 {
+		t.Errorf("Retry: %v, the source was asked %d times, want 2", err, asked)
+	}
+	if f := h.Status().Failures; len(f) != 1 {
+		t.Errorf("after a failed Retry: failures %+v", f)
+	}
+	h.Lookup = func(string) (string, bool) { return "", false }
+	if err := h.Retry("bb"); err == nil || asked != 2 {
+		t.Errorf("Retry of a photo not on the menus: %v, the source was asked %d times", err, asked)
+	}
 }
 
 func TestBudget(t *testing.T) {

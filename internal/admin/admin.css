@@ -21,7 +21,9 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
 /* The page: a sidebar of its sections on the left, sticky under the top bar, with the one
    in view marked (admin.js). On narrow screens it is a row of links under the top bar,
    scrolling sideways. */
-.layout { display: grid; grid-template-columns: minmax(0, 1fr); }
+/* The width is set here, not by what is on the page: otherwise a long line would widen it, as the
+   body is a flex box. At most 1400px beside the sidebar. */
+.layout { display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; max-width: calc(1640px + 2 * var(--gutter)); }
 .side {
   position: sticky; top: 56px; z-index: 4; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none;
   margin: 0 calc(-1 * var(--gutter)); padding: 6px var(--gutter); background: var(--bg);
@@ -84,7 +86,7 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
 
 .sources { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 0.85rem; margin-bottom: 8px; }
 .sources .status { font-size: 0.85rem; color: var(--text); }
-.notice-line { font-size: 0.85rem; }
+.notice-line { font-size: 0.85rem; overflow-wrap: anywhere; }
 
 /* Headline numbers */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 16px 0 8px; }
@@ -139,10 +141,19 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
 .plot .marker { fill: var(--text); stroke: var(--bg); stroke-width: 2; }
 .plot .hovering .bar { opacity: 0.35; }
 .plot .hovering .bar.on { opacity: 1; }
+/* The averages per weekday: seven bars, each with its number. Nothing to drag. */
+.weekdays { max-width: 640px; }
+.weekdays .plot { cursor: default; }
+.weekdays .plot svg { pointer-events: none; } /* redrawn under the pointer: Safari then misses that it leaves */
+.weekdays .plot .value { fill: var(--text); font-size: 12px; font-weight: 600; }
+.weekdays .legend { min-height: 1.5em; color: var(--text-sub); }
+.weekdays .legend-num { color: var(--text); }
 .plot .hint { fill: var(--text-sub); font-size: 12px; }
 
 /* ---------- Tables ---------- */
-.scroll { overflow-x: auto; margin-bottom: 16px; }
+/* position: what is placed absolutely in a wide table (.sr-only) scrolls with it, instead of
+   making the page wider. */
+.scroll { position: relative; overflow-x: auto; margin-bottom: 16px; }
 table { border-collapse: collapse; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 table.data { width: 100%; }
 caption { text-align: left; color: var(--text-sub); font-size: 0.8rem; padding-bottom: 6px; }
@@ -153,7 +164,20 @@ thead th {
 }
 tbody td, tbody th { border-top: 1px solid var(--line); }
 .num { text-align: right; }
-td.wrap { white-space: normal; word-break: break-word; min-width: 240px; }
+/* A cell with text of any length gets the width the others leave, and never asks for more
+   (max-width: 0), so a long error can't make the table wider than the page. It wraps, or with
+   .cut ends in "...". */
+td.wrap { width: 100%; max-width: 0; min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
+td.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Several warnings on one line (logs.go): a click lists them, in a box of its own that scrolls. */
+.log-group summary { cursor: pointer; }
+.log-group ul { list-style: none; max-height: 320px; overflow-y: auto; margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--line); }
+.log-group li { margin-bottom: 6px; }
+/* A long error on one line, ending in "..." until it is clicked. */
+.long summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; list-style: none; cursor: pointer; }
+.long summary::-webkit-details-marker { display: none; }
+.long summary .status { display: inline; white-space: inherit; }
+.long[open] summary { white-space: normal; }
 caption .status { font-size: 0.8rem; margin-left: 8px; }
 
 /* Usage shares: a feature's values in one group, without lines between them. A change is
@@ -224,6 +248,25 @@ table.runs tr.run-pages td { border-top: 0; padding: 8px 0 14px; }
 .cell.on { box-shadow: 0 0 0 2px var(--text); position: relative; }
 .strip-readout { min-height: 1.5em; margin: 8px 4px 0; color: var(--text-sub); overflow-wrap: anywhere; }
 .strip-readout strong { color: var(--text); margin-right: 8px; }
-.strip-readout .status { font-size: inherit; }
+.strip-readout .status { font-size: inherit; white-space: normal; }
+.run-error { margin: 0 4px 8px; overflow-wrap: anywhere; }
+
+/* Manage: the buttons, and the tables they are in. */
+.btn {
+  padding: 5px 14px; border: 1px solid var(--border); border-radius: var(--radius-pill); background: transparent;
+  font-size: 0.8rem; font-weight: 600; white-space: nowrap; transition: var(--transition);
+}
+.btn:hover:not(:disabled) { border-color: var(--text); }
+.btn:disabled { opacity: 0.4; cursor: default; }
+.actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.manage-status { min-height: 1.5em; margin-top: 8px; font-size: 0.9rem; font-weight: 600; }
+table.manage td { vertical-align: middle; }
+@media (max-width: 699px) { table.manage td:first-child { white-space: normal; } }
+table.manage td.wrap { min-width: 150px; }
+table.manage td:last-child { width: 1%; padding-right: 0; white-space: nowrap; }
+table.manage .status { font-size: inherit; }
+table.manage .when { font-size: 0.8rem; white-space: nowrap; }
+td .label { margin-left: 8px; }
+
 .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 16px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
 .pager .off { opacity: 0.3; pointer-events: none; }

@@ -344,6 +344,18 @@ func (h *Handler) Status() Status {
 	return s
 }
 
+// Retry downloads a photo again now, also if its last download failed less than retryAfter ago.
+func (h *Handler) Retry(key string) error {
+	url, ok := h.Lookup(key)
+	if !ok {
+		return fmt.Errorf("no photo %q on the menus", key)
+	}
+	h.mu.Lock()
+	delete(h.failed, key)
+	h.mu.Unlock()
+	return h.fetchOnce(url, key)
+}
+
 // saved reports whether both sizes of a photo are on disk.
 func (h *Handler) saved(key string) bool {
 	for _, name := range []string{key + ".jpg", key + LargeSuffix + ".jpg"} {

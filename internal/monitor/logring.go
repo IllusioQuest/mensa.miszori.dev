@@ -8,15 +8,34 @@ import (
 	"time"
 )
 
-// keepLogs is how many warnings and errors LogRing keeps.
-const keepLogs = 200
+// keepLogs is how many warnings and errors LogRing keeps. While a source is down, each refresh
+// logs one for every canteen and week, about 60: this holds most of a day of that.
+const keepLogs = 1000
+
+// maxAttrs is how much of a record's attributes is kept, in bytes: an error can quote what
+// someone sent.
+const maxAttrs = 4 << 10
 
 // LogEntry is one kept warning or error.
 type LogEntry struct {
 	Time    time.Time
 	Level   slog.Level
 	Message string
-	Attrs   string // key=value pairs, as the text log writes them
+	Attrs   string  // key=value pairs, as the text log writes them
+	Fields  []Field // the record's own attributes again, one by one
+}
+
+// Field is one attribute of a LogEntry.
+type Field struct{ Key, Value string }
+
+// Field returns the value of the attribute with this key, or "".
+func (e LogEntry) Field(key string) string {
+	for _, f := range e.Fields {
+		if f.Key == key {
+			return f.Value
+		}
+	}
+	return ""
 }
 
 // LogRing is an slog.Handler that passes every record on to another handler and keeps the
@@ -47,11 +66,13 @@ func (h *LogRing) Handle(ctx context.Context, r slog.Record) error {
 	if r.Level >= slog.LevelWarn {
 		var b strings.Builder
 		b.WriteString(h.attrs)
+		var fields []Field
 		r.Attrs(func(a slog.Attr) bool {
 			writeAttr(&b, h.group, a)
+			fields = append(fields, Field{Key: h.group + a.Key, Value: short(a.Value.Resolve().String())})
 			return true
 		})
-		h.ring.add(LogEntry{Time: r.Time, Level: r.Level, Message: r.Message, Attrs: strings.TrimSpace(b.String())})
+		h.ring.add(LogEntry{Time: r.Time, Level: r.Level, Message: r.Message, Attrs: short(strings.TrimSpace(b.String())), Fields: fields})
 	}
 	return h.inner.Handle(ctx, r)
 }
@@ -90,6 +111,14 @@ func (r *ring) add(e LogEntry) {
 		r.entries = append(r.entries[:0], r.entries[1:]...)
 	}
 	r.entries = append(r.entries, e)
+}
+
+// short cuts a text after maxAttrs.
+func short(s string) string {
+	if len(s) <= maxAttrs {
+		return s
+	}
+	return strings.ToValidUTF8(s[:maxAttrs], "") + "…"
 }
 
 // writeAttr writes " key=value", groups flattened to "group.key".

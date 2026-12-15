@@ -112,6 +112,12 @@ func TestPageIsSharedCache(t *testing.T) {
 	if want := "[/admin /admin/admin.css]"; fmt.Sprint(asked) != want {
 		t.Errorf("admin handler asked for %v, want %s", asked, want)
 	}
+	// Its buttons POST below /admin.
+	posted := httptest.NewRecorder()
+	h.ServeHTTP(posted, httptest.NewRequest(http.MethodPost, "/admin/refresh", nil))
+	if got := asked[len(asked)-1]; got != "/admin/refresh" {
+		t.Errorf("POST /admin/refresh didn't reach the admin handler: status %d", posted.Code)
+	}
 
 	// Usage reports: without a stats handler the page neither sends them nor offers the
 	// setting, and /api/stats doesn't exist; with one, both are there, and the page's hash

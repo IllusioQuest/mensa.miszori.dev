@@ -20,6 +20,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -32,6 +33,10 @@ const KeepDays = 90
 
 // keepRuns is how long refresh runs are kept.
 const keepRuns = 7 * 24 * time.Hour
+
+// maxRuns is the most of them kept. The timer makes about 200 in that time; the rest is room for
+// those started by hand.
+const maxRuns = 1000
 
 // saveEvery is how often the data is written to disk while running.
 const saveEvery = 10 * time.Minute
@@ -108,7 +113,11 @@ type Day struct {
 type Run struct {
 	Start time.Time     `json:"start"`
 	Took  time.Duration `json:"took"`
-	ETH   string        `json:"eth,omitempty"` // the error, "" if ETH's menus loaded
+	// Manual: started on the admin page, not by the timer. Only lists what it fetched, if not
+	// everything: TargetETH and canteens' IDs.
+	Manual bool     `json:"manual,omitempty"`
+	Only   []string `json:"only,omitempty"`
+	ETH    string   `json:"eth,omitempty"` // the error, "" if ETH's menus loaded
 	// Food2050 is an error of FOOD2050 as a whole ("no menus at all"); errors of single
 	// pages are in Pages.
 	Food2050 string `json:"food2050,omitempty"`
@@ -117,6 +126,14 @@ type Run struct {
 	DetailsFetched int `json:"detailsFetched"`
 	DetailsCached  int `json:"detailsCached"`
 	DetailsFailed  int `json:"detailsFailed"`
+}
+
+// TargetETH stands for all of ETH's canteens in Run.Only: they come in one answer.
+const TargetETH = "eth"
+
+// Includes reports whether the run fetched the target: TargetETH or a FOOD2050 canteen's ID.
+func (r Run) Includes(target string) bool {
+	return len(r.Only) == 0 || slices.Contains(r.Only, target)
 }
 
 // Failed reports whether a source or a menu page failed in the run. Detail pages, which fail
@@ -298,15 +315,18 @@ func (m *Monitor) Sample() {
 	m.lastCPU, m.lastGCs = cpu, gcs
 }
 
-// RecordRun keeps a finished menu refresh.
+// RecordRun keeps a finished menu refresh. One of only some canteens doesn't count in the day's
+// totals.
 func (m *Monitor) RecordRun(r Run) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.runs = append(m.runs, r)
-	d := m.day(r.Start)
-	d.Refreshes++
-	if r.Failed() {
-		d.RefreshFailures++
+	if len(r.Only) == 0 {
+		d := m.day(r.Start)
+		d.Refreshes++
+		if r.Failed() {
+			d.RefreshFailures++
+		}
 	}
 	m.prune()
 }
@@ -368,6 +388,7 @@ func (m *Monitor) prune() {
 	for keep < len(m.runs) && now.Sub(m.runs[keep].Start) > keepRuns {
 		keep++
 	}
+	keep = max(keep, len(m.runs)-maxRuns)
 	m.runs = append([]Run(nil), m.runs[keep:]...)
 	cutoff := now.Unix() - MinuteSlots*60
 	for i := range m.minutes {

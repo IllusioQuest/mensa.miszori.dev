@@ -3,6 +3,7 @@ package refresh
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"mensaplan/internal/catalog"
+	"mensaplan/internal/eth"
 	"mensaplan/internal/food2050"
 	"mensaplan/internal/menu"
 	"mensaplan/internal/monitor"
@@ -315,5 +317,117 @@ func TestSuddenlyEmptyPage(t *testing.T) {
 	// The weeks without dishes before stay as they are: they are not failures.
 	if strings.Contains(logs.String(), "week=2026-11-02") {
 		t.Errorf("a week that had no dishes before counted as failed; log:\n%s", logs.String())
+	}
+}
+
+// newTestRefresher has three canteens on FOOD2050, whose pages come from site, and an empty
+// store.
+func newTestRefresher(t *testing.T, site files) *Refresher {
+	t.Helper()
+	zone, _ := time.LoadLocation("Europe/Zurich")
+	dir := t.TempDir()
+	store, err := menu.Open(filepath.Join(dir, "menus.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mon, err := monitor.Open(filepath.Join(dir, "monitor.json"), zone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: site}
+	var canteens []catalog.Canteen
+	for _, id := range []string{"a", "b", "c"} {
+		canteens = append(canteens, catalog.Canteen{ID: id, Lunch: "11:00-14:00", Food2050: []catalog.Food2050Page{{URL: "https://app.food2050.ch/" + id, Meal: "lunch"}}})
+	}
+	canteens = append(canteens, catalog.Canteen{ID: "only-eth", ETH: 9})
+	return &Refresher{Catalog: &catalog.Catalog{Canteens: canteens}, Store: store, Monitor: mon, Zone: zone,
+		ETH: eth.New(client, "https://eth.example"), Food2050: food2050.New(client), Log: slog.New(slog.DiscardHandler)}
+}
+
+// Fetching one canteen again leaves the others alone, and once the last one that failed has
+// loaded, FOOD2050 counts as updated: as of the refresh of everything, not later.
+func TestFetchOnlyWhatFailed(t *testing.T) {
+	site := files{"/a": "week-2026-10.html"}
+	r := newTestRefresher(t, site)
+	monday := time.Date(2026, 10, 26, 0, 0, 0, 0, r.Zone)
+	fetch := func(run monitor.Run) monitor.Run {
+		r.run = run
+		r.refreshFood2050(context.Background(), monday)
+		return r.run
+	}
+	fetch(monitor.Run{}) // b and c fail
+	full := r.lastFull
+	if _, ok := r.Store.Updated()["food2050"]; ok {
+		t.Fatal("updated although two canteens failed")
+	}
+	dishes := len(r.Store.On("2026-10-26")["a"].Lunch.Dishes)
+
+	site["/b"], site["/c"] = "week-2026-10.html", "week-2026-10.html"
+	delete(site, "/a") // asking for it now would fail
+	run := fetch(monitor.Run{Manual: true, Only: []string{"b"}})
+	if len(run.Pages) != 1 || run.Pages[0] != (monitor.Page{Canteen: "b", Meal: "lunch", Result: monitor.PageOK}) {
+		t.Errorf("pages of a refresh of b: %+v", run.Pages)
+	}
+	if len(r.Store.On("2026-10-26")["b"].Lunch.Dishes) == 0 || len(r.Store.On("2026-10-26")["a"].Lunch.Dishes) != dishes {
+		t.Error("b was not stored, or a changed")
+	}
+	if _, ok := r.Store.Updated()["food2050"]; ok {
+		t.Error("updated although c still fails")
+	}
+	fetch(monitor.Run{Manual: true, Only: []string{"c"}})
+	if at := r.Store.Updated()["food2050"]; !at.Equal(full) {
+		t.Errorf("updated %v, want the refresh of everything, %v", at, full)
+	}
+}
+
+// A canteen without any menus, fetched alone, is empty rather than a broken source; and
+// fetching it again and again by hand doesn't make it look empty for hours.
+func TestFetchEmptyCanteen(t *testing.T) {
+	r := newTestRefresher(t, files{"/a": "week-empty-2026-12.html"})
+	for range emptyAfter + 1 {
+		r.run = monitor.Run{Manual: true, Only: []string{"a"}}
+		r.refreshFood2050(context.Background(), time.Date(2026, 10, 26, 0, 0, 0, 0, r.Zone))
+	}
+	if r.run.Food2050 != "" || len(r.run.Pages) != 1 || r.run.Pages[0].Result != monitor.PageEmpty {
+		t.Errorf("run: %+v", r.run)
+	}
+	if e := r.Store.Empty(); len(e) != 0 {
+		t.Errorf("listed as empty: %v", e)
+	}
+}
+
+// Fetch starts one refresh at a time through Run, and records it as started by hand.
+func TestFetch(t *testing.T) {
+	r := newTestRefresher(t, files{}) // every request fails
+	for _, target := range []string{"nowhere", "only-eth"} {
+		if err := r.Fetch([]string{target}); err == nil || errors.Is(err, ErrBusy) {
+			t.Errorf("Fetch(%s): %v", target, err)
+		}
+	}
+	if r.Busy() {
+		t.Fatal("busy before anything was asked for")
+	}
+	if err := r.Fetch([]string{"b", monitor.TargetETH}); err != nil || !r.Busy() {
+		t.Fatalf("Fetch: %v, busy %v", err, r.Busy())
+	}
+	if err := r.Fetch(nil); !errors.Is(err, ErrBusy) {
+		t.Errorf("a second Fetch: %v, want ErrBusy", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { r.Run(ctx); close(done) }()
+	for end := time.Now().Add(20 * time.Second); r.Busy() || len(r.Monitor.Snapshot().Runs) < 2; time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the refreshes didn't finish")
+		}
+	}
+	cancel()
+	<-done
+	runs := r.Monitor.Snapshot().Runs
+	if first := runs[0]; first.Manual || len(first.Pages) != 3 || first.ETH == "" {
+		t.Errorf("the first refresh: %+v", first)
+	}
+	if by := runs[1]; !by.Manual || len(by.Pages) != 1 || by.Pages[0].Canteen != "b" || by.ETH == "" {
+		t.Errorf("the one asked for: %+v", by)
 	}
 }
