@@ -745,8 +745,95 @@ function pickFeature(timeline) {
   choose(rows[0], false);
 }
 
+// showRefreshes makes the table of refreshes work: a click on a refresh opens the strip of its
+// menu pages (and closes the one open before), pointing at a cell of the strip names the page
+// and its result, and the arrows below the table show newer or older refreshes.
+function showRefreshes() {
+  const root = document.getElementById('refreshes');
+  if (!root) return;
+
+  const point = (strip, cell) => {
+    for (const c of strip.children) c.classList.toggle('on', c === cell);
+    const readout = strip.nextElementSibling;
+    if (!cell) {
+      readout.textContent = 'Point at a cell to see which menu page it is.';
+      return;
+    }
+    const name = document.createElement('strong');
+    name.textContent = cell.dataset.name;
+    const result = document.createElement('span');
+    if (cell.dataset.status) result.className = `status ${cell.dataset.status}`;
+    result.textContent = cell.dataset.text;
+    readout.replaceChildren(name, result);
+  };
+  const open = (row, on) => {
+    row.classList.toggle('open', on);
+    row.querySelector('button').setAttribute('aria-expanded', on);
+    row.nextElementSibling.hidden = !on;
+    if (on) point(row.nextElementSibling.querySelector('.strip'), null);
+  };
+
+  let loading = false;
+  async function turn(link) {
+    if (loading) return;
+    loading = true;
+    try {
+      const response = await fetch(link.href, { cache: 'no-store', credentials: 'same-origin' });
+      if (!response.ok) throw new Error(response.status);
+      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+      root.replaceChildren(...page.getElementById('refreshes').children);
+      // The arrow just used is a new one now, or gone on the last page.
+      (root.querySelector(`.pager [data-to="${link.dataset.to}"]`) || root.querySelector('.pager a'))?.focus({ preventScroll: true });
+    } catch {
+      location.href = link.href; // e.g. the Cloudflare Access login ran out: this asks for it
+    } finally {
+      loading = false;
+    }
+  }
+
+  root.addEventListener('click', (e) => {
+    const link = e.target.closest('.pager a');
+    if (link) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey) return; // a new tab or window
+      e.preventDefault();
+      turn(link);
+      return;
+    }
+    const cell = e.target.closest('.cell');
+    if (cell) point(cell.parentElement, cell); // a tap
+    const row = e.target.closest('tr.run');
+    if (!row) return;
+    const on = !row.classList.contains('open');
+    for (const other of root.querySelectorAll('tr.run.open')) open(other, false);
+    if (on) open(row, true);
+  });
+  root.addEventListener('pointerover', (e) => {
+    const cell = e.target.closest('.cell');
+    if (cell) point(cell.parentElement, cell);
+  });
+  root.addEventListener('pointerout', (e) => {
+    // A finger lifted keeps what it tapped.
+    const strip = e.target.closest('.strip');
+    if (strip && e.pointerType === 'mouse' && !strip.contains(e.relatedTarget)) point(strip, null);
+  });
+  root.addEventListener('focusin', (e) => {
+    const cell = e.target.closest('.cell');
+    if (cell) point(cell.parentElement, cell);
+  });
+  root.addEventListener('keydown', (e) => {
+    const cell = e.target.closest('.cell');
+    const next = cell && { ArrowRight: cell.nextElementSibling, ArrowLeft: cell.previousElementSibling }[e.key];
+    if (!next) return;
+    e.preventDefault();
+    cell.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   markSections();
+  showRefreshes();
   const timelines = [...document.querySelectorAll('[data-timeline]')].map((el) => new Timeline(el));
   const features = timelines.find((t) => t.root.dataset.source === 'features');
   if (features) pickFeature(features);

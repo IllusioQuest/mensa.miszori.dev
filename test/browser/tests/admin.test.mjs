@@ -89,6 +89,65 @@ inEachBrowser((t) => {
     }
   });
 
+  test('a refresh opens to show each menu page, and the arrows turn to older refreshes', async () => {
+    const s = await launch(t, DESKTOP);
+    try {
+      await s.page.goto(`${t.site.url}/admin`);
+      const rows = s.page.locator('#refreshes tr.run');
+      const open = () => s.page.$$eval('#refreshes tr.run', (all) => all.flatMap((row, i) => (row.nextElementSibling.hidden ? [] : [i])));
+      const readout = () => s.page.textContent('#refreshes tr.run-pages:not([hidden]) .strip-readout');
+      assert.equal(await rows.count(), 20);
+      assert.deepEqual(await open(), []);
+
+      // Clicking anywhere on a row opens it, and closes the one open before.
+      await rows.nth(1).click();
+      assert.deepEqual(await open(), [1]);
+      await rows.nth(0).click();
+      assert.deepEqual(await open(), [0]);
+
+      // Pointing at a cell names its menu page and the result.
+      const cells = s.page.locator('#refreshes tr.run-pages:not([hidden]) .cell');
+      const hint = await readout();
+      await cells.nth(0).hover();
+      assert.equal(await readout(), 'ETH (all canteens)ok');
+      await cells.nth(1).hover();
+      assert.match(await readout(), / · (lunch|dinner)no dishes in any week$/);
+      await cells.nth(2).hover();
+      assert.match(await readout(), / · (lunch|dinner)failed: 503 Service Unavailable$/);
+      await s.page.locator('#h-refresh').hover();
+      assert.equal(await readout(), hint);
+      await cells.nth(0).focus();
+      await s.page.keyboard.press('ArrowRight');
+      assert.match(await readout(), /no dishes in any week$/);
+      await rows.nth(0).click();
+      assert.deepEqual(await open(), []);
+
+      // 45 refreshes: three pages, the last with five.
+      const pager = () => s.page.textContent('#refreshes .pager [aria-live]');
+      const turn = async (to, text) => {
+        await s.page.click(`#refreshes .pager [data-to="${to}"]`);
+        await s.page.waitForFunction((want) => document.querySelector('#refreshes .pager [aria-live]').textContent === want, text);
+      };
+      assert.equal(await pager(), 'Page 1 of 3');
+      assert.equal(await s.page.locator('#refreshes [data-to="newer"]').count(), 0);
+      const newest = await rows.nth(0).textContent();
+      await turn('older', 'Page 2 of 3');
+      assert.equal(await rows.count(), 20);
+      assert.notEqual(await rows.nth(0).textContent(), newest);
+      await rows.nth(3).click();
+      assert.deepEqual(await open(), [3], 'rows of another page open too');
+      await turn('older', 'Page 3 of 3');
+      assert.equal(await rows.count(), 5);
+      assert.equal(await s.page.locator('#refreshes [data-to="older"]').count(), 0);
+      await turn('newer', 'Page 2 of 3');
+      await turn('newer', 'Page 1 of 3');
+      assert.equal(await rows.nth(0).textContent(), newest);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
   test('the admin page follows the theme set on the site', async () => {
     const s = await launch(t, DESKTOP);
     try {

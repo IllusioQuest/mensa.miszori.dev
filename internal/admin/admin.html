@@ -16,6 +16,8 @@
 <svg width="0" height="0" class="icons" aria-hidden="true">
   <symbol id="i-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></symbol>
   <symbol id="i-site" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
+  <symbol id="i-chevron-left" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 24 24"><polyline points="9 18 15 12 9 6"/></symbol>
   <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="11" y1="8" x2="11" y2="14"/><line x1="8" y1="11" x2="14" y2="11"/></symbol>
   <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/><line x1="8" y1="11" x2="14" y2="11"/></symbol>
 </svg>
@@ -90,28 +92,33 @@
 
 <section class="block" aria-labelledby="h-refresh">
   <h2 id="h-refresh">Menu refreshes</h2>
-  {{if .Grid.Columns}}
+  {{if .Runs.Rows}}
+  <!-- The arrows replace this with another page of refreshes (admin.js). -->
+  <div id="refreshes">
   <div class="scroll">
-  <table class="grid">
-    <caption>Each menu page over the last {{len .Grid.Columns}} refreshes, oldest left. <span class="status open">ok</span> <span class="status warn">no dishes</span> <span class="status closed">failed</span> <span class="muted">(hover for the error)</span></caption>
-    <thead><tr><th scope="col">Page</th>{{range .Grid.Columns}}<th scope="col" class="run"><span>{{.}}</span></th>{{end}}</tr></thead>
+  <table class="data runs">
+    <caption>Latest refreshes, newest first. Click one to see each menu page: <span class="status open">ok</span> <span class="status warn">no dishes</span> <span class="status closed">failed</span></caption>
+    <thead><tr><th scope="col">Started</th><th scope="col" class="num">Took</th><th scope="col">ETH</th><th scope="col" class="num">Pages ok</th><th scope="col" class="num">empty</th><th scope="col" class="num">failed</th><th scope="col" class="num">Details read</th><th scope="col" class="num">cached</th><th scope="col" class="num">failed</th></tr></thead>
     <tbody>
-    {{- range .Grid.Rows}}
-      <tr><th scope="row">{{.Name}}</th>{{range .Cells}}<td class="cell {{.Class}}" title="{{.Title}}">{{.Symbol}}</td>{{end}}</tr>
+    {{- range .Runs.Rows}}
+      <tr class="run"><td><button type="button" aria-expanded="false"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Start}}</button></td><td class="num">{{.Took}}</td><td class="wrap">{{.ETH}}{{if .Food2050}}; FOOD2050: {{.Food2050}}{{end}}</td><td class="num">{{.OK}}</td><td class="num">{{.Empty}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Fetched}}</td><td class="num">{{.Cached}}</td><td class="num">{{.DFailed}}</td></tr>
+      <tr class="run-pages" hidden><td colspan="9"><div class="run-box">
+        <div class="strip" role="group" aria-label="Menu pages in the refresh of {{.Start}}">
+          {{- range $i, $c := .Cells}}<button type="button" class="cell {{.Class}}" tabindex="{{if $i}}-1{{else}}0{{end}}" data-name="{{.Name}}" data-status="{{.Status}}" data-text="{{.Text}}" aria-label="{{.Name}}: {{.Text}}">{{.Symbol}}</button>{{end -}}
+        </div>
+        <p class="strip-readout"></p>
+      </div></td></tr>
     {{- end}}
     </tbody>
   </table>
   </div>
-  <div class="scroll">
-  <table class="data">
-    <caption>Latest refreshes</caption>
-    <thead><tr><th scope="col">Started</th><th scope="col" class="num">Took</th><th scope="col">ETH</th><th scope="col" class="num">Pages ok</th><th scope="col" class="num">empty</th><th scope="col" class="num">failed</th><th scope="col" class="num">Details read</th><th scope="col" class="num">cached</th><th scope="col" class="num">failed</th></tr></thead>
-    <tbody>
-    {{- range .Runs}}
-      <tr><td><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Start}}</td><td class="num">{{.Took}}</td><td class="wrap">{{.ETH}}{{if .Food2050}}; FOOD2050: {{.Food2050}}{{end}}</td><td class="num">{{.OK}}</td><td class="num">{{.Empty}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Fetched}}</td><td class="num">{{.Cached}}</td><td class="num">{{.DFailed}}</td></tr>
-    {{- end}}
-    </tbody>
-  </table>
+  {{if gt .Runs.Pages 1}}
+  <nav class="pager" aria-label="Pages of refreshes">
+    {{if .Runs.Newer}}<a class="icon-btn" data-to="newer" href="/admin?refreshes={{.Runs.Newer}}#h-refresh" aria-label="Newer refreshes" title="Newer"><svg><use href="#i-chevron-left"/></svg></a>{{else}}<span class="icon-btn off" aria-hidden="true"><svg><use href="#i-chevron-left"/></svg></span>{{end}}
+    <span aria-live="polite">Page {{.Runs.Page}} of {{.Runs.Pages}}</span>
+    {{if .Runs.Older}}<a class="icon-btn" data-to="older" href="/admin?refreshes={{.Runs.Older}}#h-refresh" aria-label="Older refreshes" title="Older"><svg><use href="#i-chevron-right"/></svg></a>{{else}}<span class="icon-btn off" aria-hidden="true"><svg><use href="#i-chevron-right"/></svg></span>{{end}}
+  </nav>
+  {{end}}
   </div>
   {{else}}<p class="empty">No refresh recorded yet.</p>{{end}}
 </section>

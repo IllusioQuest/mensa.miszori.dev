@@ -262,6 +262,54 @@ func TestPage(t *testing.T) {
 	}
 }
 
+func TestRuns(t *testing.T) {
+	start := time.Date(2026, 12, 14, 0, 0, 0, 0, time.UTC)
+	p := &Page{Zone: time.UTC, Catalog: &catalog.Catalog{Canteens: []catalog.Canteen{
+		{ID: "a", Name: "A", Food2050: []catalog.Food2050Page{{Meal: "lunch"}, {Meal: "dinner"}}},
+		{ID: "eth", Name: "An ETH canteen"},
+		{ID: "b", Name: "B", Food2050: []catalog.Food2050Page{{Meal: "lunch"}}},
+	}}}
+	var snap monitor.Snapshot
+	if v := p.runs(snap, 1); len(v.Rows) != 0 || v.Page != 1 || v.Pages != 1 || v.Newer != 0 || v.Older != 0 {
+		t.Errorf("without refreshes: %+v", v)
+	}
+	for i := range 2*runsPerPage + 1 {
+		snap.Runs = append(snap.Runs, monitor.Run{Start: start.Add(time.Duration(i) * time.Minute)})
+	}
+	for _, c := range []struct {
+		ask, page, newer, older, rows int
+		first                         string
+	}{
+		{0, 1, 0, 2, 20, "Mon 14.12. 00:40"},
+		{1, 1, 0, 2, 20, "Mon 14.12. 00:40"},
+		{2, 2, 1, 3, 20, "Mon 14.12. 00:20"},
+		{3, 3, 2, 0, 1, "Mon 14.12. 00:00"},
+		{99, 3, 2, 0, 1, "Mon 14.12. 00:00"},
+		{-1, 1, 0, 2, 20, "Mon 14.12. 00:40"},
+	} {
+		v := p.runs(snap, c.ask)
+		if v.Page != c.page || v.Pages != 3 || v.Newer != c.newer || v.Older != c.older || len(v.Rows) != c.rows || v.Rows[0].Start != c.first {
+			t.Errorf("page %d: page %d of %d, newer %d, older %d, %d rows from %s", c.ask, v.Page, v.Pages, v.Newer, v.Older, len(v.Rows), v.Rows[0].Start)
+		}
+	}
+	// Exactly full pages: no empty one after them.
+	snap.Runs = snap.Runs[:2*runsPerPage]
+	if v := p.runs(snap, 2); v.Pages != 2 || v.Older != 0 || len(v.Rows) != runsPerPage {
+		t.Errorf("two full pages: %d pages, older %d, %d rows", v.Pages, v.Older, len(v.Rows))
+	}
+
+	var got []string
+	for _, c := range p.cells(monitor.Run{ETH: "timeout", Pages: []monitor.Page{
+		{Canteen: "b", Meal: "lunch", Result: monitor.PageEmpty}, {Canteen: "a", Meal: "lunch", Result: monitor.PageOK},
+	}}) {
+		got = append(got, c.Name+" = "+c.Text)
+	}
+	want := "ETH (all canteens) = failed: timeout, A · lunch = ok, A · dinner = not in this refresh, B · lunch = no dishes in any week"
+	if strings.Join(got, ", ") != want {
+		t.Errorf("cells: %s", strings.Join(got, ", "))
+	}
+}
+
 func TestUsageChange(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	day := func(back int) string { return now.AddDate(0, 0, -back).Format(time.DateOnly) }

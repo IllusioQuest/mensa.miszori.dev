@@ -203,13 +203,27 @@ table.shares tr[data-key]:focus-visible { outline: 2px solid var(--text); outlin
 .meter .track { fill: var(--track); }
 .meter .bar { fill: var(--text); }
 
-/* The grid of menu pages × refreshes */
-table.grid th[scope="row"] { font-weight: 400; padding-right: 12px; border-top: 0; }
-table.grid th.run { padding: 0 1px; height: 64px; vertical-align: bottom; }
-table.grid th.run span { display: block; writing-mode: vertical-rl; transform: rotate(180deg); letter-spacing: 0.02em; }
-table.grid td { border-top: 0; }
-.cell { width: 18px; min-width: 18px; height: 20px; padding: 0; border: 2px solid var(--bg); border-radius: 6px; text-align: center; font-size: 11px; font-weight: 700; line-height: 16px; }
+/* The refreshes: a click on one opens a strip below it with a cell for each menu page, and a
+   line naming the cell pointed at. On narrow screens the table scrolls sideways; the strip
+   stays as wide as what is in sight. */
+#refreshes .scroll { container-type: inline-size; }
+table.runs tr.run { cursor: pointer; }
+table.runs tr.run:hover td, table.runs tr.run.open td { background: var(--pill-bg); }
+table.runs tr.run button { padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+table.runs tr.run-pages td { border-top: 0; padding: 8px 0 14px; }
+.run-box { position: sticky; left: 0; width: 100cqw; white-space: normal; }
+.strip { display: flex; padding: 0 4px; }
+.cell {
+  flex: 1 1 0; min-width: 0; max-width: 30px; height: 28px; padding: 0; border: 1px solid var(--bg); border-radius: 6px;
+  font-family: var(--font-sans); font-size: 11px; font-weight: 700; line-height: 1; text-align: center; cursor: default;
+}
 .cell.good { background: var(--green-mark); }
 .cell.warning { background: var(--orange-mark); color: #000000; }
 .cell.critical { background: var(--red-mark); color: #ffffff; }
 .cell.none { background: var(--track); }
+.cell.on { box-shadow: 0 0 0 2px var(--text); position: relative; }
+.strip-readout { min-height: 1.5em; margin: 8px 4px 0; color: var(--text-sub); overflow-wrap: anywhere; }
+.strip-readout strong { color: var(--text); margin-right: 8px; }
+.strip-readout .status { font-size: inherit; }
+.pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-bottom: 16px; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.pager .off { opacity: 0.3; pointer-events: none; }

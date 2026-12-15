@@ -161,8 +161,8 @@ few minutes in which FOOD2050 sometimes answers with empty weeks. It is public, 
 when it doesn't contain `"stale": []` (or `"empty": []`).
 
 `/admin` is the operator's page, behind a login (see [Admin page](#admin-page)): the server's
-load (requests, server errors, page time, memory and CPU over 24 hours or 7 days), every menu
-page's result over the last refreshes, photos whose download fails and why, totals per day for
+load (requests, server errors, page time, memory and CPU over 24 hours or 7 days), the refreshes
+of the last 7 days with every menu page's result, photos whose download fails and why, totals per day for
 90 days, the anonymous usage statistics, and the latest warnings and errors. With `STATS=on`,
 `POST /api/stats` receives the page's daily usage report.
 

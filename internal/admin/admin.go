@@ -65,7 +65,8 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.URL.Path {
 	case "/admin":
-		v := p.view()
+		refreshes, _ := strconv.Atoi(r.URL.Query().Get("refreshes"))
+		v := p.view(refreshes)
 		var b strings.Builder
 		if err := page.Execute(&b, v); err != nil {
 			p.Log.Error("rendering the admin page failed", "err", err)
@@ -96,8 +97,7 @@ type view struct {
 	Sources       []source
 	Empty         []string // FOOD2050 pages listed as empty by /healthz
 	Days          []dayRow
-	Runs          []runRow
-	Grid          grid
+	Runs          runsView
 	Photos        photoView
 	Usage         usageView
 	Logs          []logRow
@@ -140,25 +140,30 @@ type dayRow struct {
 	PhotoDownloads, PhotoGone, PhotoFailures, PhotoLogos, Reports int
 }
 
+// runsPerPage is how many refreshes the table shows at a time.
+const runsPerPage = 20
+
+// runsView is one page of the table of refreshes, newest first.
+type runsView struct {
+	Rows         []runRow
+	Page, Pages  int // from 1
+	Newer, Older int // the pages before and after this one; 0 if there is none
+}
+
 type runRow struct {
 	Start, Took, ETH, Food2050 string
 	OK, Empty, Failed          int
 	Fetched, Cached, DFailed   int
 	Status                     string
+	Cells                      []cell // ETH, then each menu page: shown when the row is clicked
 }
 
-type grid struct {
-	Columns []string // run times, oldest first
-	Rows    []gridRow
-}
-
-type gridRow struct {
-	Name  string
-	Cells []cell
-}
-
+// cell is how ETH or one menu page did in a refresh.
 type cell struct {
-	Class, Symbol, Title string
+	Name          string
+	Class, Symbol string
+	Status        string // the class of the status dot beside Text, "" for none
+	Text          string // "ok", "no dishes in any week", "failed: ..."
 }
 
 type photoView struct {
@@ -175,7 +180,8 @@ type logRow struct {
 	Status                      string
 }
 
-func (p *Page) view() view {
+// view collects what the page shows. refreshes is the page of the table of refreshes, from 1.
+func (p *Page) view(refreshes int) view {
 	snap := p.Monitor.Snapshot()
 	now := snap.Now.In(p.Zone)
 	v := view{
@@ -187,7 +193,7 @@ func (p *Page) view() view {
 	v.Sources, v.Empty = p.sources(now)
 	v.Tiles = p.tiles(snap, now)
 	v.Days = p.days(snap, now)
-	v.Runs, v.Grid = p.runs(snap)
+	v.Runs = p.runs(snap, refreshes)
 	v.Photos = p.photos(now)
 	v.Usage = p.usage(snap, now)
 	if p.Monitor.Logs != nil {
@@ -296,14 +302,21 @@ func (p *Page) days(snap monitor.Snapshot, now time.Time) []dayRow {
 	return rows
 }
 
-// runs lists the latest refreshes, newest first, and the grid of each page's result over the
-// last 24 runs.
-func (p *Page) runs(snap monitor.Snapshot) ([]runRow, grid) {
-	var rows []runRow
-	for i := len(snap.Runs) - 1; i >= 0 && len(rows) < 24; i-- {
+// runs lists one page of the kept refreshes, newest first. A page past either end gives the
+// nearest one there is.
+func (p *Page) runs(snap monitor.Snapshot, page int) runsView {
+	n := len(snap.Runs)
+	v := runsView{Pages: max((n+runsPerPage-1)/runsPerPage, 1)}
+	v.Page = min(max(page, 1), v.Pages)
+	v.Newer = v.Page - 1
+	if v.Page < v.Pages {
+		v.Older = v.Page + 1
+	}
+	newest := n - 1 - (v.Page-1)*runsPerPage
+	for i := newest; i >= 0 && i > newest-runsPerPage; i-- {
 		r := snap.Runs[i]
 		row := runRow{Start: r.Start.In(p.Zone).Format("Mon 02.01. 15:04"), Took: duration(r.Took), ETH: "ok", Food2050: r.Food2050,
-			Fetched: r.DetailsFetched, Cached: r.DetailsCached, DFailed: r.DetailsFailed, Status: "good"}
+			Fetched: r.DetailsFetched, Cached: r.DetailsCached, DFailed: r.DetailsFailed, Status: "good", Cells: p.cells(r)}
 		if r.ETH != "" {
 			row.ETH = r.ETH
 		}
@@ -320,47 +333,44 @@ func (p *Page) runs(snap monitor.Snapshot) ([]runRow, grid) {
 		if r.Failed() {
 			row.Status = "critical"
 		}
-		rows = append(rows, row)
+		v.Rows = append(v.Rows, row)
 	}
+	return v
+}
 
-	runs := snap.Runs[max(len(snap.Runs)-24, 0):]
-	var g grid
-	for _, r := range runs {
-		g.Columns = append(g.Columns, r.Start.In(p.Zone).Format("Mon 15:04"))
+// cells are the results of one refresh: ETH's, then each menu page's in the catalog's order.
+func (p *Page) cells(r monitor.Run) []cell {
+	ok := cell{Class: "good", Status: "open", Text: "ok"}
+	failed := func(err string) cell {
+		return cell{Class: "critical", Symbol: "✕", Status: "closed", Text: "failed: " + err}
 	}
-	eth := gridRow{Name: "ETH (all canteens)"}
-	for _, r := range runs {
-		c := cell{Class: "good", Title: "ok"}
-		if r.ETH != "" {
-			c = cell{Class: "critical", Symbol: "✕", Title: r.ETH}
-		}
-		eth.Cells = append(eth.Cells, c)
+	eth := ok
+	if r.ETH != "" {
+		eth = failed(r.ETH)
 	}
-	g.Rows = append(g.Rows, eth)
+	eth.Name = "ETH (all canteens)"
+	cells := []cell{eth}
 	for _, c := range p.Catalog.Canteens {
 		for _, page := range c.Food2050 {
-			row := gridRow{Name: c.Name + " · " + page.Meal}
-			for _, r := range runs {
-				cl := cell{Class: "none", Title: "not in this run"}
-				for _, pg := range r.Pages {
-					if pg.Canteen != c.ID || pg.Meal != page.Meal {
-						continue
-					}
-					switch pg.Result {
-					case monitor.PageOK:
-						cl = cell{Class: "good", Title: "ok"}
-					case monitor.PageEmpty:
-						cl = cell{Class: "warning", Symbol: "–", Title: "no dishes in any week"}
-					case monitor.PageFailed:
-						cl = cell{Class: "critical", Symbol: "✕", Title: pg.Err}
-					}
+			cl := cell{Class: "none", Text: "not in this refresh"}
+			for _, pg := range r.Pages {
+				if pg.Canteen != c.ID || pg.Meal != page.Meal {
+					continue
 				}
-				row.Cells = append(row.Cells, cl)
+				switch pg.Result {
+				case monitor.PageOK:
+					cl = ok
+				case monitor.PageEmpty:
+					cl = cell{Class: "warning", Symbol: "–", Status: "warn", Text: "no dishes in any week"}
+				case monitor.PageFailed:
+					cl = failed(pg.Err)
+				}
 			}
-			g.Rows = append(g.Rows, row)
+			cl.Name = c.Name + " · " + page.Meal
+			cells = append(cells, cl)
 		}
 	}
-	return rows, g
+	return cells
 }
 
 // usageFields names the fields of the usage reports, in the order shown. Yes/no fields show

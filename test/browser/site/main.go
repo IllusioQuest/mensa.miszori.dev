@@ -121,6 +121,7 @@ func main() {
 		log.Fatal(err)
 	}
 	mon.Sample()
+	recordRuns(mon, cat)
 	// One usage report today, for the admin page's table: in English, nothing starred.
 	mon.CountUsage(map[string]string{"app": "no", "lang": "en", "theme": "system", "stars": "0", "favourites": "0"})
 	t := &controls{store: store, catalog: cat, photoSource: source.URL}
@@ -137,6 +138,25 @@ func main() {
 	}
 	fmt.Println("ready", listener.Addr())
 	log.Fatal(http.Serve(listener, t))
+}
+
+// recordRuns records 45 refreshes for the admin page, one an hour up to now. In the latest, the
+// first menu page had no dishes and the second failed; all others went well.
+func recordRuns(mon *monitor.Monitor, cat *catalog.Catalog) {
+	const runs = 45
+	for i := range runs {
+		run := monitor.Run{Start: time.Now().Add(-time.Duration(runs-1-i) * time.Hour), Took: 30 * time.Second, DetailsFetched: 122, DetailsCached: 204}
+		for _, c := range cat.Canteens {
+			for _, p := range c.Food2050 {
+				run.Pages = append(run.Pages, monitor.Page{Canteen: c.ID, Meal: p.Meal, Result: monitor.PageOK})
+			}
+		}
+		if i == runs-1 {
+			run.Pages[0].Result = monitor.PageEmpty
+			run.Pages[1].Result, run.Pages[1].Err = monitor.PageFailed, "503 Service Unavailable"
+		}
+		mon.RecordRun(run)
+	}
 }
 
 // fill puts Days days of menus into the store: four canteens, each with three dishes for
