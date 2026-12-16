@@ -9,8 +9,11 @@
 }
 .admin { padding-bottom: 48px; }
 a.icon-btn { color: var(--text); }
-.block h2 { scroll-margin-top: 110px; } /* clear of the top bar and the row of links */
-@media (min-width: 1000px) { .block h2 { scroll-margin-top: 72px; } }
+/* How much of the screen's top is taken while the page scrolls: the top bar with, on narrow
+   screens, the row of links, and on wide ones the part's heading. Links stop below it. */
+:root { --pinned: 101px; }
+@media (min-width: 1000px) { :root { --pinned: 104px; } }
+.block h2 { scroll-margin-top: calc(var(--pinned) + 12px); }
 /* The version and time at the bottom of the page. */
 .page-meta { font-size: 0.8rem; color: var(--text-sub); margin-top: 32px; padding-top: 16px; border-top: 1px solid var(--line); }
 .muted { color: var(--text-sub); }
@@ -50,23 +53,27 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
   .side .side-part:first-child { margin-top: 0; }
 }
 
-/* The two parts, Health and Usage: each opens with a heavy rule and a large heading. */
-.part { padding-top: 8px; }
-.part + .part { margin-top: 40px; }
-.part-head { border-top: 3px solid var(--text); padding: 14px 0 4px; }
-.part:first-child .part-head { border-top: 0; padding-top: 0; } /* the page starts with Health: nothing to set it apart from */
-.part-head h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.035em; line-height: 1.15; scroll-margin-top: 120px; }
-.part-head h1 .status { font-size: 0.85rem; letter-spacing: 0; vertical-align: 0.35em; margin-left: 8px; }
-.part-head p { color: var(--text-sub); font-size: 0.9rem; margin-top: 4px; }
+/* The parts, Health, Usage and Manage: each opens with a heavy rule and a large heading. */
+.part { padding-top: 8px; scroll-margin-top: 110px; }
+.part + .part { margin-top: 40px; border-top: 3px solid var(--text); }
+.part-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; }
+.part-title h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.035em; line-height: 1.15; }
+.part-title .status { font-size: 0.85rem; letter-spacing: 0; vertical-align: 0.35em; margin-left: 8px; }
+.part-intro { padding: 4px 0; }
+.part-intro p { color: var(--text-sub); font-size: 0.9rem; }
+.part-intro + .block { border-top: 0; }
 /* The server's time, at the right of the first heading. */
-.part-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; }
 .clock { margin-left: auto; white-space: nowrap; }
 .clock time { margin-left: 6px; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
-.part-head .live-note:empty { display: none; }
-.part-head .live-note { color: var(--text); font-weight: 600; }
-.part { scroll-margin-top: 110px; }
-@media (min-width: 1000px) { .part { scroll-margin-top: 64px; } }
-.part-head + .block { border-top: 0; }
+.part-intro .live-note:empty { display: none; }
+.part-intro .live-note { color: var(--text); font-weight: 600; }
+/* On wide screens the heading stays in sight under the top bar while its part scrolls by, and
+   what scrolls under it fades out. A phone has no room to spare for that. */
+@media (min-width: 1000px) {
+  .part { scroll-margin-top: 64px; }
+  .part-title { position: sticky; top: 56px; z-index: 3; height: 48px; flex-wrap: nowrap; background: var(--bg); }
+  .part-title::after { content: ''; position: absolute; inset: 100% 0 auto; height: 8px; background: linear-gradient(var(--bg), transparent); pointer-events: none; }
+}
 
 /* Sections are set apart by space and a hairline, like the canteens and dishes. */
 .block { padding: 24px 0 8px; border-top: 1px solid var(--line); }
@@ -238,10 +245,10 @@ table.shares tr[data-key]:focus-visible { outline: 2px solid var(--text); outlin
 /* The table and, beside it in the space left, the chart, which stays in view while the long
    table scrolls by. On narrower screens the chart comes first. */
 .shares-layout { display: grid; gap: 8px 40px; grid-template-columns: minmax(0, 1fr); }
-.shares-chart { order: -1; scroll-margin-top: 110px; }
+.shares-chart { order: -1; scroll-margin-top: calc(var(--pinned) + 12px); }
 @media (min-width: 1100px) {
   .shares-layout { grid-template-columns: auto minmax(0, 1fr); }
-  .shares-chart { order: 0; position: sticky; top: 72px; align-self: start; }
+  .shares-chart { order: 0; position: sticky; top: calc(var(--pinned) + 12px); align-self: start; }
 }
 .meter .track { fill: var(--track); }
 .meter .bar { fill: var(--text); }

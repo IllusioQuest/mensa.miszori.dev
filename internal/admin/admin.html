@@ -51,15 +51,15 @@
 <main class="admin">
 
 <div class="part" id="health" aria-labelledby="part-health" role="region">
-<header class="part-head">
-  <div class="part-title">
-    <h1 id="part-health">Health{{if .Problems}} <span class="status closed">something needs a look</span>{{else}} <span class="status open">all fine</span>{{end}}</h1>
-    <div class="clock"><span class="label">Server time</span> <time id="clock" data-now="{{.ClockMS}}">{{.Clock}}</time></div>
-  </div>
+<div class="part-title">
+  <h1 id="part-health">Health{{if .Problems}} <span class="status closed">something needs a look</span>{{else}} <span class="status open">all fine</span>{{end}}</h1>
+  <div class="clock"><span class="label">Server time</span> <time id="clock" data-now="{{.ClockMS}}">{{.Clock}}</time></div>
+</div>
+<div class="part-intro">
   <p>Is the site working: menu refreshes, photos, errors and the server's load.</p>
   <!-- Shown when the page can't update itself any more (admin.js). -->
   <p class="live-note" role="status"></p>
-</header>
+</div>
 
 <section class="block" aria-labelledby="h-status">
   <h2 id="h-status">Status</h2>
@@ -221,10 +221,10 @@
 </div>
 
 <div class="part" id="usage" aria-labelledby="part-usage" role="region">
-<header class="part-head">
-  <h1 id="part-usage">Usage</h1>
+<div class="part-title"><h1 id="part-usage">Usage</h1></div>
+<div class="part-intro">
   <p>How the site is used, from the anonymous daily reports and the request counts.</p>
-</header>
+</div>
 
 <section class="block" aria-labelledby="h-now">
   <h2 id="h-now">Last 24 hours and yesterday</h2>
@@ -343,10 +343,10 @@
 </div>
 
 <div class="part" id="manage" aria-labelledby="part-manage" role="region">
-<header class="part-head">
-  <h1 id="part-manage">Manage</h1>
+<div class="part-title"><h1 id="part-manage">Manage</h1></div>
+<div class="part-intro">
   <p>Fetch menus and photos again now, instead of at the next refresh. One refresh runs at a time.</p>
-</header>
+</div>
 <p class="manage-status" role="status"></p>
 
 <section class="block" aria-labelledby="h-fetch">

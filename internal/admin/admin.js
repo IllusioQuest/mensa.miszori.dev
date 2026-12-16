@@ -798,7 +798,8 @@ function markSections() {
   links.forEach((a, i) => a.addEventListener('click', () => { clicked = i; requestAnimationFrame(mark); }));
   function mark() {
     let now = 0;
-    targets.forEach((t, i) => { if (t && t.getBoundingClientRect().top < 150) now = i; });
+    // A link stops at its target's scroll margin, below what is pinned: passed a little before.
+    targets.forEach((t, i) => { if (t && t.getBoundingClientRect().top < parseFloat(getComputedStyle(t).scrollMarginTop) + 40) now = i; });
     if (clicked != null) {
       const top = targets[clicked].getBoundingClientRect().top;
       if (top > -20 && top < innerHeight) now = clicked;

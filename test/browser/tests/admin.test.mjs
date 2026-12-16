@@ -195,6 +195,35 @@ inEachBrowser((t) => {
     }
   });
 
+  for (const [name, device] of [['stays in sight on a wide screen', DESKTOP], ['scrolls away on a phone', PHONE]]) {
+    test(`the heading of the part being read ${name}, and links stop below what is pinned`, async () => {
+      const s = await launch(t, device);
+      try {
+        await s.page.goto(`${t.site.url}/admin`);
+        await s.page.waitForSelector('#this-week .plot svg');
+        for (const [link, part] of [['h-days', 'health'], ['h-weekdays', 'usage'], ['h-usage', 'usage']]) {
+          await s.page.click(`.side a[href="#${link}"]`);
+          await s.page.waitForFunction((id) => document.querySelector('.side a[aria-current]')?.hash === `#${id}`, link);
+          const at = await s.page.evaluate(([link, part]) => {
+            const box = (el) => el.getBoundingClientRect();
+            const title = box(document.querySelector(`#${part} .part-title`));
+            return { bar: box(document.querySelector('.topbar')).bottom, links: box(document.querySelector('.side')).bottom, top: title.top, bottom: title.bottom, section: box(document.getElementById(link)).top };
+          }, [link, part]);
+          if (device === PHONE) {
+            assert.ok(at.bottom < 0, `${part}: the heading is still at ${at.top}`);
+            assert.ok(at.section >= at.links, `${link} is at ${at.section}, under the row of links, which ends at ${at.links}`);
+          } else {
+            assert.ok(Math.abs(at.top - at.bar) <= 1, `${part}: the heading is at ${at.top}, the top bar ends at ${at.bar}`);
+            assert.ok(at.section >= at.bottom, `${link} is at ${at.section}, under the heading, which ends at ${at.bottom}`);
+          }
+        }
+        assert.deepEqual(s.errors, []);
+      } finally {
+        await s.close();
+      }
+    });
+  }
+
   test('warnings of the same kind share a line, which opens to show each', async () => {
     const s = await launch(t, DESKTOP);
     try {
