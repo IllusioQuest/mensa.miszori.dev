@@ -2,12 +2,11 @@
 <html lang="{{.Lang}}">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- No zooming with two fingers: Safari ignores this, but follows touch-action in app.css. -->
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="color-scheme" content="light dark">
   <title>{{call .T "pageTitle"}}</title>
   <meta name="description" content="{{call .T "pageDescription"}}">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="/favicon.ico" sizes="48x48">
   <link rel="icon" href="/static/icon-32.png" type="image/png" sizes="32x32">
   <link rel="icon" href="/static/icon.svg" type="image/svg+xml">

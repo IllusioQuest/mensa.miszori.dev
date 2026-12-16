@@ -113,7 +113,8 @@
 /* Every text is on the page in English and German; only the page's language shows. */
 html[lang='en'] [lang='de'], html[lang='de'] [lang='en'] { display: none !important; }
 .icons { position: absolute; }
-html { -webkit-text-size-adjust: 100%; }
+/* The page scrolls but doesn't zoom with two fingers (see also the viewport in page.html). */
+html { -webkit-text-size-adjust: 100%; touch-action: pan-x pan-y; }
 body {
   background: var(--bg); color: var(--text); font-family: var(--font-sans);
   font-size: 0.98rem; line-height: 1.5;
