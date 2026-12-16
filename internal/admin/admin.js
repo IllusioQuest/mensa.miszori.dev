@@ -1,7 +1,8 @@
-// The admin page's charts (see package admin), drawn from /admin/data.json, which this fetches
-// again every minute. There are two timelines: the server's load minute by minute over the
-// last 7 days, and some totals day by day over the last 90. The charts of a timeline share
-// its window: zooming or scrolling one moves them all, and pointing at one shows the values
+// The admin page (see package admin) keeps itself up to date: every minute this fetches the page
+// again and replaces the parts that changed (see LIVE), and the charts' data, /admin/data.json.
+//
+// The charts are on timelines, such as the server's load minute by minute over the last 7
+// days, and some totals day by day over the last 90. The charts of a timeline share its window: zooming or scrolling one moves them all, and pointing at one shows the values
 // at that time in all of them.
 //
 // Zoom: the range buttons, the zoom buttons, pinching (touch screen or trackpad), Ctrl or ⌘
@@ -58,6 +59,9 @@ function offset(unix) {
   const p = local(unix);
   return Math.round((Date.UTC(+p.year, +p.month - 1, +p.day, +p.hour, +p.minute) / 1000 - unix) / 60);
 }
+const clockText = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Europe/Zurich', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
 const dayText = (p) => `${p.weekday} ${p.day}.${p.month}.`;
 const timeText = (p) => `${p.hour}:${p.minute}`;
 
@@ -674,10 +678,38 @@ class Timeline {
   }
 }
 
-// WeekdayChart draws the average browsers per weekday (weekdays in admin.go): a bar for each,
-// Monday to Sunday. Below it are the days behind the average pointed at, or behind the highest.
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const few = (v) => (v < 10 ? String(+v.toFixed(1)) : count(Math.round(v)));
+const dayMonth = (date) => `${date.slice(8)}.${date.slice(5, 7)}.`; // from YYYY-MM-DD
+
+// The two charts with a bar for each weekday: the average browsers (weekdays in admin.go), and
+// this week's (week in admin.go). idle picks the bar the readout names while none is pointed at.
+const WEEKDAY_CHARTS = {
+  average: {
+    label: 'Average browsers',
+    value: (d) => d.average,
+    idle: (days) => days.reduce((best, d, i) => (d.average != null && (best < 0 || d.average > days[best].average) ? i : best), -1),
+    idleWord: 'busiest ',
+    name: (d, weekday) => weekday,
+    text: (d) => (d.days.length ? `${few(d.average)} · ${d.days.length} ${d.days.length === 1 ? 'day' : 'days'}` : 'no data'),
+    // Below the chart: the days behind the average.
+    list: (d) => d.days.map((day) => `<li>${esc(dayMonth(day.date))}<span class="legend-num">${esc(count(day.reports))}</span></li>`).join(''),
+  },
+  week: {
+    label: 'Browsers this week',
+    value: (d) => d.reports,
+    old: (d) => !d.current,
+    idle: (days) => days.findLastIndex((d) => d.current && d.reports != null),
+    idleWord: 'latest ',
+    name: (d, weekday) => `${weekday} ${dayMonth(d.date)}${d.current ? '' : ' last week'}`,
+    text: (d) => (d.reports == null ? 'no data' : count(d.reports)),
+  },
+};
+
+// WeekdayChart draws one of them: seven bars, Monday to Sunday.
 class WeekdayChart {
-  constructor(root) {
+  constructor(root, kind) {
+    this.kind = kind;
     this.plot = root.querySelector('.plot');
     this.readout = root.querySelector('.readout');
     this.list = root.querySelector('.legend');
@@ -702,8 +734,10 @@ class WeekdayChart {
     new ResizeObserver(() => this.draw()).observe(p);
   }
 
-  setData(weekdays) {
-    this.data = weekdays;
+  // setData takes the seven days and the top of the scale, which both charts share.
+  setData(days, top) {
+    this.data = days;
+    this.top = top;
     this.draw();
   }
 
@@ -717,51 +751,38 @@ class WeekdayChart {
     const w = this.plot.clientWidth;
     const h = this.plot.clientHeight;
     if (!this.data || !w) return;
-    const names = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-    const text = (v) => (v < 10 ? String(+v.toFixed(1)) : count(Math.round(v)));
-    const values = this.data.map((d) => d.average);
+    const { kind, data, top } = this;
+    const values = data.map(kind.value);
     const plotW = w - PAD.l - PAD.r;
     const bottom = h - PAD.b;
-    const top = niceMax(values.map((v) => v * 1.1), 5); // room for the number above the highest bar
     const plotH = bottom - PAD.t;
     const column = plotW / 7;
     const bw = Math.min(column - 8, 44);
 
-    const summary = names.map((name, i) => `${name} ${values[i] == null ? 'no data' : text(values[i])}`).join(', ');
-    let svg = `<svg xmlns="${SVG_NS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Average browsers: ${summary}">`;
+    const summary = data.map((d, i) => `${kind.name(d, WEEKDAYS[i])} ${values[i] == null ? 'no data' : few(values[i])}`).join(', ');
+    let svg = `<svg xmlns="${SVG_NS}" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="${esc(`${kind.label}: ${summary}`)}">`;
     for (const f of [0, 0.5, 1]) {
       const y = (bottom - f * plotH).toFixed(1);
       svg += `<line class="${f ? 'grid' : 'axis'}" x1="${PAD.l}" x2="${w - PAD.r}" y1="${y}" y2="${y}"/>`;
-      svg += `<text x="${PAD.l - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${esc(text(f * top))}</text>`;
+      svg += `<text x="${PAD.l - 6}" y="${y}" text-anchor="end" dominant-baseline="middle">${esc(few(f * top))}</text>`;
     }
     svg += `<g${this.hover >= 0 ? ' class="hovering"' : ''}>`;
     values.forEach((v, i) => {
       const x = PAD.l + (i + 0.5) * column;
-      svg += `<text x="${x.toFixed(1)}" y="${h - 5}" text-anchor="middle">${names[i].slice(0, 3)}</text>`;
+      svg += `<text x="${x.toFixed(1)}" y="${h - 5}" text-anchor="middle">${WEEKDAYS[i].slice(0, 3)}</text>`;
       if (v == null) return;
+      const old = kind.old?.(data[i]) ? ' old' : '';
       const bh = v ? Math.max((v / top) * plotH, 1) : 0;
-      svg += `<rect class="bar${i === this.hover ? ' on' : ''}" x="${(x - bw / 2).toFixed(1)}" y="${(bottom - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2"/>`;
-      svg += `<text class="value" x="${x.toFixed(1)}" y="${(bottom - bh - 5).toFixed(1)}" text-anchor="middle">${esc(text(v))}</text>`;
+      svg += `<rect class="bar${old}${i === this.hover ? ' on' : ''}" x="${(x - bw / 2).toFixed(1)}" y="${(bottom - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2"/>`;
+      svg += `<text class="value${old}" x="${x.toFixed(1)}" y="${(bottom - bh - 5).toFixed(1)}" text-anchor="middle">${esc(few(v))}</text>`;
     });
     svg += '</g>';
-    const none = values.every((v) => v == null);
-    if (none) svg += `<text class="hint" x="${PAD.l + plotW / 2}" y="${PAD.t + plotH / 2}" text-anchor="middle">No full day with statistics yet</text>`;
+    if (values.every((v) => v == null)) svg += `<text class="hint" x="${PAD.l + plotW / 2}" y="${PAD.t + plotH / 2}" text-anchor="middle">No full day with statistics yet</text>`;
     this.plot.innerHTML = `${svg}</svg>`;
 
-    let i = this.hover;
-    if (i < 0 && !none) i = values.reduce((best, v, j) => (v != null && (best < 0 || v > values[best]) ? j : best), -1);
-    if (i < 0) {
-      this.readout.textContent = '';
-      this.list.textContent = '';
-      return;
-    }
-    const days = this.data[i].days;
-    const behind = days.length ? `${text(values[i])} · ${days.length} ${days.length === 1 ? 'day' : 'days'}` : 'no data';
-    this.readout.innerHTML = `<span class="when">${this.hover < 0 ? 'busiest ' : ''}${names[i]}</span>${esc(behind)}`;
-    this.list.innerHTML = days.map((d) => {
-      const [, month, day] = d.date.split('-');
-      return `<li>${esc(`${day}.${month}.`)}<span class="legend-num">${esc(count(d.reports))}</span></li>`;
-    }).join('');
+    const i = this.hover < 0 ? kind.idle(data) : this.hover;
+    this.readout.innerHTML = i < 0 ? '' : `<span class="when">${this.hover < 0 ? kind.idleWord : ''}${esc(kind.name(data[i], WEEKDAYS[i]))}</span>${esc(kind.text(data[i]))}`;
+    if (kind.list) this.list.innerHTML = i < 0 ? '' : kind.list(data[i]);
   }
 }
 
@@ -805,19 +826,22 @@ function markSections() {
 // row's field, with each day's reports split by its values. The first field is shown until
 // another is chosen.
 function pickFeature(timeline) {
-  const rows = [...document.querySelectorAll('table.shares tr[data-key]')];
-  if (!rows.length) return;
+  const table = document.getElementById('live-shares'); // its rows are replaced by swap
+  const rows = () => [...table.querySelectorAll('tr[data-key]')];
   const title = timeline.root.querySelector('.chart-title');
-  let field = rows[0].dataset.field;
+  let field;
   timeline.pick = (f) => {
     const parts = (f.values[field] || []).map((value) => ({ value, counts: f.counts[`${field}=${value}`] || [] }));
     // A day's total is its reports with any of the values: null where nothing was recorded.
     const total = f.reports.map((_, i) => (parts.some((p) => p.counts[i] != null) ? parts.reduce((n, p) => n + (p.counts[i] ?? 0), 0) : null));
     return { start: f.start, total, parts };
   };
+  const mark = () => {
+    for (const r of rows()) r.toggleAttribute('aria-current', r.dataset.field === field);
+  };
   const choose = (row, shown = true) => {
     field = row.dataset.field;
-    for (const r of rows) r.toggleAttribute('aria-current', r.dataset.field === field);
+    mark();
     title.textContent = row.dataset.label;
     timeline.charts[0].name = row.dataset.label;
     if (timeline.raw) timeline.setData(timeline.pick(timeline.raw));
@@ -825,15 +849,18 @@ function pickFeature(timeline) {
     const r = timeline.root.getBoundingClientRect();
     if (shown && (r.top < 0 || r.bottom > window.innerHeight)) timeline.root.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
-  for (const row of rows) {
-    row.addEventListener('click', () => choose(row));
-    row.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      e.preventDefault();
-      choose(row);
-    });
-  }
-  choose(rows[0], false);
+  table.addEventListener('click', (e) => {
+    const row = e.target.closest('tr[data-key]');
+    if (row) choose(row);
+  });
+  table.addEventListener('keydown', (e) => {
+    const row = e.target.closest('tr[data-key]');
+    if (!row || (e.key !== 'Enter' && e.key !== ' ')) return;
+    e.preventDefault();
+    choose(row);
+  });
+  table.addEventListener('swapped', mark);
+  choose(rows()[0], false);
 }
 
 // showRefreshes makes the table of refreshes work: a click on a refresh opens the strip of its
@@ -841,7 +868,7 @@ function pickFeature(timeline) {
 // and its result, and the arrows below the table show newer or older refreshes.
 function showRefreshes() {
   const root = document.getElementById('refreshes');
-  if (!root) return;
+  let opened = null; // the id of the refresh that is open
 
   const point = (strip, cell) => {
     for (const c of strip.children) c.classList.toggle('on', c === cell);
@@ -861,6 +888,7 @@ function showRefreshes() {
     row.classList.toggle('open', on);
     row.querySelector('button').setAttribute('aria-expanded', on);
     row.nextElementSibling.hidden = !on;
+    opened = on ? row.dataset.id : null;
     if (on) point(row.nextElementSibling.querySelector('.strip'), null);
   };
 
@@ -872,7 +900,9 @@ function showRefreshes() {
       const response = await fetch(link.href, { cache: 'no-store', credentials: 'same-origin' });
       if (!response.ok) throw new Error(response.status);
       const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-      root.replaceChildren(...page.getElementById('refreshes').children);
+      if (!page.getElementById('refreshes')) throw new Error('not the admin page');
+      opened = null;
+      swap('#refreshes', page);
       // The arrow just used is a new one now, or gone on the last page.
       (root.querySelector(`.pager [data-to="${link.dataset.to}"]`) || root.querySelector('.pager a'))?.focus({ preventScroll: true });
     } catch {
@@ -882,6 +912,11 @@ function showRefreshes() {
     }
   }
 
+  // The page updating itself keeps the open refresh open.
+  root.addEventListener('swapped', () => {
+    const row = [...root.querySelectorAll('tr.run')].find((r) => r.dataset.id === opened);
+    if (row) open(row, true);
+  });
   root.addEventListener('click', (e) => {
     const link = e.target.closest('.pager a');
     if (link) {
@@ -922,11 +957,81 @@ function showRefreshes() {
   });
 }
 
-// What a fetch under Manage changes on the page. The headings stay: markSections knows them.
-const LIVE = ['.side a[href="#health"]', '#part-health', '#live-status', '#live-logs', '#refreshes', '#live-photos', '#live-fetch', '#live-retry'];
+// The parts of the page that show what the server knows; the rest never changes, or is drawn from
+// the charts' data. The headings stay: markSections knows them.
+const MANAGE = ['#live-fetch', '#live-retry'];
+const LIVE = ['.side a[href="#health"]', '#part-health', '#live-status', '#live-logs', '#refreshes', '#live-photos', '#live-days', '#live-now', '#live-shares', '.page-meta', ...MANAGE];
+const written = new Map(); // by part: its HTML as the server wrote it, without what was opened or marked since
+const answered = new Map(); // by part: the number of the latest update shown in it
+let updates = 0;
+let managing = false; // a fetch under Manage is on: its buttons say so
+
+// swap replaces a part of the page with the one of a page just fetched, and tells the part with
+// a "swapped" event. What was open, scrolled and focused in it stays so.
+function swap(selector, page) {
+  const part = document.querySelector(selector);
+  const next = page.querySelector(selector);
+  if (!part || !next) return;
+  written.set(selector, next.innerHTML);
+  const open = new Map([...part.querySelectorAll('details[open]')].map((d) => [d.dataset.id, d.querySelector('ul')?.scrollTop]));
+  const scrolled = [part, ...part.querySelectorAll('.scroll')].map((el) => el.scrollLeft);
+  // The same element in the new part: of the same row, with the same data attributes.
+  const key = (el) => [el.tagName, el.closest('[data-id]')?.dataset.id, JSON.stringify(el.dataset)].join(' ');
+  const focused = part.contains(document.activeElement) ? document.activeElement : null;
+
+  part.replaceChildren(...next.childNodes);
+
+  for (const d of part.querySelectorAll('details')) {
+    if (!open.has(d.dataset.id)) continue;
+    d.open = true;
+    if (open.get(d.dataset.id)) d.querySelector('ul').scrollTop = open.get(d.dataset.id);
+  }
+  part.dispatchEvent(new Event('swapped'));
+  [part, ...part.querySelectorAll('.scroll')].forEach((el, i) => { if (scrolled[i]) el.scrollLeft = scrolled[i]; });
+  if (focused) [...part.querySelectorAll(focused.tagName)].find((el) => key(el) === key(focused))?.focus({ preventScroll: true });
+}
+
+// update fetches the page again and shows what changed. done is set once a fetch under Manage is
+// over: its parts are then replaced in any case, as their buttons still say it is on.
+async function update(done = false) {
+  const number = ++updates;
+  const shownPage = () => document.querySelector('#refreshes .pager')?.dataset.page || '1';
+  const refreshes = shownPage();
+  const response = await fetch(`/admin?refreshes=${refreshes}`, { cache: 'no-store', credentials: 'same-origin' });
+  if (!response.ok) throw new Error(response.status);
+  const arrived = Date.now();
+  const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+  if (!page.getElementById('live-status')) throw new Error('not the admin page');
+  setClock(page, arrived);
+  for (const selector of LIVE) {
+    if (answered.get(selector) > number) continue; // a later update was faster
+    if (selector === '#refreshes' && shownPage() !== refreshes) continue; // turned meanwhile
+    const manage = MANAGE.includes(selector);
+    if (manage && managing && !done) continue;
+    answered.set(selector, number);
+    if ((manage && done) || page.querySelector(selector)?.innerHTML !== written.get(selector)) swap(selector, page);
+  }
+}
+
+// The clock shows the server's time, whatever this device's says: ahead is by how many
+// milliseconds the server's is ahead, measured anew with every update.
+let ahead = 0;
+function setClock(page, arrived) {
+  ahead = Number(page.getElementById('clock').dataset.now) - arrived;
+}
+function runClock() {
+  const clock = document.getElementById('clock');
+  const tick = () => {
+    const now = Date.now() + ahead;
+    clock.textContent = clockText.format(now);
+    setTimeout(tick, 1000 - (now % 1000));
+  };
+  tick();
+}
 
 // manage makes the buttons under Manage work: a click starts the fetch on the server, and once
-// nothing is running any more, the parts of the page that show its results are replaced.
+// nothing is running any more, the parts of the page that show its results are replaced. It
+// returns a function that looks whether a refresh is running, however it started.
 function manage() {
   const root = document.getElementById('manage');
   const status = root.querySelector('.manage-status');
@@ -948,6 +1053,7 @@ function manage() {
   async function watch() {
     if (watching) return;
     watching = true;
+    managing = true;
     try {
       let waited = false;
       for (;;) {
@@ -962,10 +1068,7 @@ function manage() {
       }
       const done = asked;
       if (!waited && !done) return;
-      const response = await fetch('/admin', { cache: 'no-store', credentials: 'same-origin' });
-      if (!response.ok) throw new Error(response.status);
-      const page = new DOMParser().parseFromString(await response.text(), 'text/html');
-      for (const selector of LIVE) document.querySelector(selector).replaceChildren(...page.querySelector(selector).childNodes);
+      await update(true);
       status.textContent = outcome(done);
       if (done && document.activeElement === document.body) {
         [...root.querySelectorAll('button[data-do]')].find((b) => b.dataset.do === done.what && b.dataset.target === done.target)?.focus({ preventScroll: true });
@@ -976,6 +1079,7 @@ function manage() {
       asked = null;
     } finally {
       watching = false;
+      managing = false;
     }
     if (asked) watch(); // clicked while the results came in
   }
@@ -987,6 +1091,7 @@ function manage() {
     const row = button.closest('tr');
     const name = row ? row.cells[0].textContent : target === 'all' && what === 'refresh' ? 'everything' : 'all failed';
     const text = button.textContent;
+    managing = true;
     setBusy({ [what]: true });
     button.textContent = 'Fetching…';
     try {
@@ -1001,41 +1106,61 @@ function manage() {
       button.textContent = text;
       status.textContent = 'The server did not answer: reload the page';
       setBusy({});
+      managing = watching;
       return;
     }
     watch();
   });
   watch(); // a refresh may be running already
+  return watch;
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+  for (const selector of LIVE) written.set(selector, document.querySelector(selector).innerHTML);
+  const loaded = performance.getEntriesByType('navigation')[0]?.responseStart;
+  setClock(document, loaded ? performance.timeOrigin + loaded : Date.now());
+  runClock();
   markSections();
   showRefreshes();
-  manage();
+  const watch = manage();
   const timelines = [...document.querySelectorAll('[data-timeline]')].map((el) => new Timeline(el));
-  const features = timelines.find((t) => t.root.dataset.source === 'features');
-  if (features) pickFeature(features);
-  const weekdays = new WeekdayChart(document.querySelector('.weekdays'));
-  const infos = timelines.map((t) => t.info);
-  let updated = null;
-  async function load() {
-    try {
-      const response = await fetch('/admin/data.json', { cache: 'no-store', credentials: 'same-origin' });
-      if (!response.ok) throw new Error(response.status);
-      const data = await response.json();
-      for (const t of timelines) {
-        t.raw = data[t.root.dataset.source || t.root.dataset.timeline];
-        t.setData(t.pick ? t.pick(t.raw) : t.raw);
-      }
-      weekdays.setData(data.weekdays);
-      updated = data.now;
-    } catch {
-      // E.g. the Cloudflare Access login ran out: the page must be loaded again.
-      for (const info of infos) {
-        info.textContent = updated ? `Not updated since ${timeText(local(updated))}: reload the page` : 'The chart data could not be loaded: reload the page';
-      }
+  pickFeature(timelines.find((t) => t.root.dataset.source === 'features'));
+  const average = new WeekdayChart(document.getElementById('weekday-average'), WEEKDAY_CHARTS.average);
+  const week = new WeekdayChart(document.getElementById('this-week'), WEEKDAY_CHARTS.week);
+  const note = document.querySelector('.live-note');
+
+  async function loadCharts() {
+    const response = await fetch('/admin/data.json', { cache: 'no-store', credentials: 'same-origin' });
+    if (!response.ok) throw new Error(response.status);
+    const data = await response.json();
+    for (const t of timelines) {
+      t.raw = data[t.root.dataset.source || t.root.dataset.timeline];
+      t.setData(t.pick ? t.pick(t.raw) : t.raw);
     }
+    // One scale for both, with room for the number above the highest bar.
+    const top = niceMax([...data.weekdays.map((d) => d.average), ...data.week.map((d) => d.reports)].map((v) => v * 1.1), 5);
+    average.setData(data.weekdays, top);
+    week.setData(data.week, top);
   }
-  load();
+
+  // load updates everything. Where that fails, e.g. as the Cloudflare Access login ran out, the
+  // page says so at its top and beside the charts.
+  let started = 0; // when the latest load began
+  let updated = Date.now() + ahead; // the server's time at the latest that went well
+  async function load(page = true) {
+    started = Date.now();
+    const [charts, parts] = await Promise.allSettled([loadCharts(), page && update()]);
+    const failed = charts.status === 'rejected' || parts.status === 'rejected';
+    if (!failed) updated = Date.now() + ahead;
+    const since = `Not updated since ${timeText(local(updated / 1000))}`;
+    note.innerHTML = failed ? `${since}: <a href="/admin">load the page again</a>` : '';
+    if (charts.status === 'rejected') for (const t of timelines) t.info.textContent = `${since}: load the page again`;
+    if (page && parts.status === 'fulfilled') watch(); // a refresh may have started by itself
+  }
+  load(false); // the page itself is new
   setInterval(load, REFRESH);
+  // A phone stops timers while the page is out of sight: catch up once it is back.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - started >= REFRESH) load();
+  });
 });

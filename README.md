@@ -165,7 +165,7 @@ when it doesn't contain `"stale": []` (or `"empty": []`).
 `/admin` is the operator's page, behind a login (see [Admin page](#admin-page)): the server's
 load (requests, server errors, page time, memory and CPU over 24 hours or 7 days), the refreshes
 of the last 7 days with every menu page's result, photos whose download fails and why, totals per day for
-90 days, the anonymous usage statistics (with the average browsers per weekday), and the latest warnings and errors. Under *Manage*, buttons fetch the menus of one canteen,
+90 days, the anonymous usage statistics (with the browsers of yesterday, of this week and on average per weekday), and the latest warnings and errors. The page updates itself every minute. Under *Manage*, buttons fetch the menus of one canteen,
 all that failed or everything again at once, and photos whose download failed (one refresh at
 a time, and only so many in a row). With `STATS=on`,
 `POST /api/stats` receives the page's daily usage report.

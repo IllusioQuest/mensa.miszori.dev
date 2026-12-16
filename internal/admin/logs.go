@@ -3,6 +3,7 @@ package admin
 import (
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 // that came shortly after each other. While a source is down, every refresh logs the same for
 // each canteen and week.
 type logRow struct {
+	ID                   string // stays the same while more of them join the line
 	Time, Level, Message string
 	Status               string
 	Attrs                string // of a single one
@@ -43,7 +45,7 @@ func (p *Page) logRows(entries []monitor.LogEntry, now time.Time) []logRow {
 	}
 	var rows []logRow
 	for _, g := range groups {
-		row := logRow{Time: when(g[0].Time.In(p.Zone), now), Level: g[0].Level.String(), Message: g[0].Message, Status: "warning"}
+		row := logRow{ID: strconv.FormatInt(g[len(g)-1].Time.UnixNano(), 10), Time: when(g[0].Time.In(p.Zone), now), Level: g[0].Level.String(), Message: g[0].Message, Status: "warning"}
 		if g[0].Level >= slog.LevelError {
 			row.Status = "critical"
 		}

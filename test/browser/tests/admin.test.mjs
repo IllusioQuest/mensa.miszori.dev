@@ -152,22 +152,43 @@ inEachBrowser((t) => {
     const s = await launch(t, DESKTOP);
     try {
       await s.page.goto(`${t.site.url}/admin`);
-      await s.page.waitForSelector('.weekdays .plot svg');
+      await s.page.waitForSelector('#weekday-average .plot svg');
       // The test site's last four Mondays: 14, 10, 10 and 10 reports, and so on.
-      assert.deepEqual(await s.page.$$eval('.weekdays .value', (els) => els.map((el) => el.textContent)), ['11', '21', '31', '41', '51', '61', '71']);
-      const readout = () => s.page.textContent('.weekdays .readout');
-      const days = () => s.page.$$eval('.weekdays .legend .legend-num', (els) => els.map((el) => el.textContent));
+      assert.deepEqual(await s.page.$$eval('#weekday-average .value', (els) => els.map((el) => el.textContent)), ['11', '21', '31', '41', '51', '61', '71']);
+      const readout = () => s.page.textContent('#weekday-average .readout');
+      const days = () => s.page.$$eval('#weekday-average .legend .legend-num', (els) => els.map((el) => el.textContent));
       assert.equal(await readout(), 'busiest Sunday71 · 4 days');
-      const plot = await s.page.locator('.weekdays .plot').boundingBox();
-      await s.page.locator('.weekdays .plot').hover({ position: { x: 60, y: plot.height / 2 } });
+      const plot = await s.page.locator('#weekday-average .plot').boundingBox();
+      await s.page.locator('#weekday-average .plot').hover({ position: { x: 60, y: plot.height / 2 } });
       assert.equal(await readout(), 'Monday11 · 4 days');
       assert.deepEqual(await days(), ['14', '10', '10', '10']);
       await s.page.locator('#h-weekdays').hover();
       assert.equal(await readout(), 'busiest Sunday71 · 4 days');
-      await s.page.focus('.weekdays .plot');
+      await s.page.focus('#weekday-average .plot');
       await s.page.keyboard.press('ArrowRight');
       await s.page.keyboard.press('ArrowRight');
       assert.equal(await readout(), 'Tuesday21 · 4 days');
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('this week shows its days so far, and last week for the others', async () => {
+    const s = await launch(t, DESKTOP);
+    try {
+      await s.page.goto(`${t.site.url}/admin`);
+      await s.page.waitForSelector('#this-week .plot svg');
+      // The test site's last seven days had 14 reports on the Monday, 24 on the Tuesday, and so
+      // on: some of them were this week, the others last week, in grey.
+      assert.deepEqual(await s.page.$$eval('#this-week .value', (els) => els.map((el) => el.textContent)), ['14', '24', '34', '44', '54', '64', '74']);
+      const today = await s.page.evaluate(() => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(new Date().toLocaleDateString('en', { weekday: 'short', timeZone: 'Europe/Zurich' })));
+      assert.deepEqual(await s.page.$$eval('#this-week .plot .bar', (els) => els.map((el) => el.matches('.old'))), [0, 1, 2, 3, 4, 5, 6].map((i) => i >= today));
+      const scale = (id) => s.page.$$eval(`#${id} .plot text[text-anchor="end"]`, (els) => els.map((el) => el.textContent));
+      assert.deepEqual(await scale('this-week'), await scale('weekday-average'), 'the charts have different scales');
+      await s.page.focus('#this-week .plot');
+      await s.page.keyboard.press('ArrowLeft');
+      assert.match(await s.page.textContent('#this-week .readout'), /^Sunday \d\d\.\d\d\. last week74$/);
       assert.deepEqual(s.errors, []);
     } finally {
       await s.close();
@@ -273,6 +294,61 @@ inEachBrowser((t) => {
       await finished('');
       assert.equal(await s.page.locator('#manage tr[data-row] button:disabled').count(), 0);
       assert.equal(await status(), '');
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  // After the tests that count on the refreshes the site began with: this adds one, as does the
+  // one before.
+  test('the page updates itself, and keeps what is open; its clock runs', async () => {
+    const s = await launch(t, DESKTOP);
+    try {
+      await s.page.clock.install();
+      await s.page.goto(`${t.site.url}/admin`);
+      await s.page.waitForSelector('#this-week .plot svg');
+      const time = () => s.page.textContent('#clock');
+      const before = await time();
+      assert.match(before, /^\d\d:\d\d:\d\d$/);
+      await s.page.waitForFunction((b) => document.getElementById('clock').textContent !== b, before);
+
+      const rows = s.page.locator('#refreshes tr.run');
+      const opened = await rows.nth(2).getAttribute('data-id');
+      await rows.nth(2).locator('button').click();
+      await s.page.locator('#live-logs summary').first().click();
+      await s.page.click('table.shares tr[data-key="lang=de"]');
+      await s.page.focus('table.shares tr[data-key="lang=de"]');
+      // A refresh runs on the server, unasked by this page.
+      await s.page.evaluate(() => fetch('/admin/refresh', { method: 'POST', body: new URLSearchParams({ target: 'eth' }) }));
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await s.page.$eval('#live-shares caption', (el) => { el.dataset.same = ''; });
+      assert.notEqual(await rows.nth(3).getAttribute('data-id'), opened);
+      await s.page.clock.fastForward(60000);
+      await s.page.waitForFunction((id) => document.querySelectorAll('#refreshes tr.run')[3].dataset.id === id, opened);
+      assert.equal(await s.page.locator(`#refreshes tr.run[data-id="${opened}"] + tr.run-pages`).isVisible(), true, 'the open refresh closed');
+      assert.equal(await s.page.locator('#refreshes tr.run.open').count(), 1);
+      assert.equal(await s.page.locator('.log-group').first().getAttribute('open'), '', 'the open warnings closed');
+      assert.equal(await s.page.locator('table.shares tr[aria-current]').count(), 2);
+      assert.equal(await s.page.evaluate(() => document.activeElement.dataset.key), 'lang=de');
+      assert.equal(await s.page.locator('#live-shares caption[data-same]').count(), 1, 'a part that did not change was replaced');
+
+      // Another page of refreshes stays.
+      await s.page.click('#refreshes .pager [data-to="older"]');
+      await s.page.waitForFunction(() => document.querySelector('#refreshes .pager').dataset.page === '2');
+      const answer = s.page.waitForResponse((r) => r.url().endsWith('/admin?refreshes=2'));
+      await s.page.clock.fastForward(60000);
+      await answer;
+      assert.equal(await s.page.getAttribute('#refreshes .pager', 'data-page'), '2');
+
+      // Without an answer the page says so, until there is one again.
+      const note = (text) => s.page.waitForFunction((want) => document.querySelector('.live-note').textContent.startsWith(want) && (want || !document.querySelector('.live-note').textContent), text);
+      await s.page.context().route('**/admin*', (route) => route.abort());
+      await s.page.clock.fastForward(60000);
+      await note('Not updated since ');
+      await s.page.context().unroute('**/admin*');
+      await s.page.clock.fastForward(60000);
+      await note('');
       assert.deepEqual(s.errors, []);
     } finally {
       await s.close();

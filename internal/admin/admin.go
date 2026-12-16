@@ -105,6 +105,8 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type view struct {
 	Problems      bool // something in the health part needs a look: it gets a red dot
 	Now           string
+	Clock         string // the time of day, with seconds
+	ClockMS       int64  // the same as Unix milliseconds, from which admin.js goes on
 	Release       string
 	StaticVersion string
 	Uptime        string
@@ -122,12 +124,18 @@ type view struct {
 }
 
 type usageView struct {
-	Day       int    // reports in the last 24 hours: the browsers that used the site
-	DayChange string // against the 24 hours before, e.g. "+8%"; "" without reports then
-	Week      int    // reports in the last 7 days
-	PerDay    string // their average per day
-	Change    string // against the 7 days before, e.g. "+12%"; "" without reports then
-	Shares    []shareRow
+	Day             int    // reports in the last 24 hours: the browsers that used the site
+	DayChange       change // against the 24 hours before
+	Date            string // yesterday, e.g. "Tue 15.12."
+	Yesterday       int    // its reports, from midnight to midnight
+	YesterdayChange change // against the day before
+	Shares          []shareRow
+}
+
+// change is how a number changed, in percent. Both are "" without anything to compare with.
+type change struct {
+	Text  string // e.g. "+8%"
+	Class string // "up", "down", or "" for no change
 }
 
 type shareRow struct {
@@ -138,7 +146,7 @@ type shareRow struct {
 	Count        int
 	Percent      string
 	Meter        template.HTML
-	Change       string // the share's change against the 7 days before, e.g. "+2 pts"
+	Change       string // the share's change against the day before, e.g. "+2 pts"
 	Flat         bool   // no change, shown greyed out
 }
 
@@ -169,6 +177,7 @@ type runsView struct {
 }
 
 type runRow struct {
+	ID                         string
 	Start, Took, ETH, Food2050 string
 	OK, Empty, Failed          int
 	Fetched, Cached, DFailed   int
@@ -201,6 +210,8 @@ func (p *Page) view(refreshes int) view {
 	now := snap.Now.In(p.Zone)
 	v := view{
 		Now:           now.Format("Mon 02.01.2006 15:04"),
+		Clock:         now.Format(time.TimeOnly),
+		ClockMS:       now.UnixMilli(),
 		Release:       p.Release,
 		StaticVersion: p.StaticVersion,
 		Uptime:        duration(now.Sub(snap.Started)),
@@ -335,7 +346,7 @@ func (p *Page) runs(snap monitor.Snapshot, page int) runsView {
 	newest := n - 1 - (v.Page-1)*runsPerPage
 	for i := newest; i >= 0 && i > newest-runsPerPage; i-- {
 		r := snap.Runs[i]
-		row := runRow{Start: r.Start.In(p.Zone).Format("Mon 02.01. 15:04"), Took: duration(r.Took), ETH: "ok", Food2050: r.Food2050,
+		row := runRow{ID: strconv.FormatInt(r.Start.UnixNano(), 10), Start: r.Start.In(p.Zone).Format("Mon 02.01. 15:04"), Took: duration(r.Took), ETH: "ok", Food2050: r.Food2050,
 			Fetched: r.DetailsFetched, Cached: r.DetailsCached, DFailed: r.DetailsFailed, Status: "good", Manual: r.Manual, Cells: p.cells(r)}
 		if r.ETH != "" {
 			row.ETH = r.ETH
@@ -435,20 +446,18 @@ func shownValues(field string) []string {
 	return values
 }
 
-// usage builds the table of what share of the last 7 days' usage reports had each value, and
-// how that changed against the 7 days before.
+// usage builds the number of browsers, and the table of what share of yesterday's usage
+// reports had each value and how that changed against the day before. One day only: a browser
+// reports once a day, so over several days it would count several times.
 func (p *Page) usage(snap monitor.Snapshot, now time.Time) usageView {
-	week, before := map[string]int{}, map[string]int{}
-	for i := range 14 {
-		into := week
-		if i >= 7 {
-			into = before
-		}
-		for k, n := range snap.Days[now.AddDate(0, 0, -i).Format(time.DateOnly)].Usage {
-			into[k] += n
-		}
+	day := now.AddDate(0, 0, -1)
+	yesterday := snap.Days[day.Format(time.DateOnly)].Usage
+	before := snap.Days[now.AddDate(0, 0, -2).Format(time.DateOnly)].Usage
+	v := usageView{
+		Date:            day.Format("Mon 02.01."),
+		Yesterday:       yesterday["reports"],
+		YesterdayChange: changed(yesterday["reports"], before["reports"]),
 	}
-	var v usageView
 	// The last 24 hours against the 24 before, by the 10 minutes the reports arrived in.
 	slot := now.Truncate(10 * time.Minute)
 	var before24 int
@@ -461,23 +470,16 @@ func (p *Page) usage(snap monitor.Snapshot, now time.Time) usageView {
 			before24 += n
 		}
 	}
-	if before24 > 0 {
-		v.DayChange = signed(math.Round((float64(v.Day)/float64(before24)-1)*100)) + "%"
-	}
-	v.Week = week["reports"]
-	v.PerDay = strconv.FormatFloat(float64(v.Week)/7, 'f', 1, 64)
-	if before["reports"] > 0 {
-		v.Change = signed(math.Round((float64(v.Week)/float64(before["reports"])-1)*100)) + "%"
-	}
-	if v.Week == 0 {
-		return v
-	}
+	v.DayChange = changed(v.Day, before24)
 	for _, f := range usageFields {
 		for i, value := range shownValues(f.name) {
-			n := week[f.name+"="+value]
-			share := float64(n) / float64(v.Week)
+			n := yesterday[f.name+"="+value]
+			share := 0.0
+			if v.Yesterday > 0 {
+				share = float64(n) / float64(v.Yesterday)
+			}
 			row := shareRow{Key: f.name + "=" + value, Name: f.name, Label: f.label, Value: value, Count: n, Percent: strconv.FormatFloat(share*100, 'f', 0, 64) + "%", Meter: Meter(share)}
-			if before["reports"] > 0 {
+			if v.Yesterday > 0 && before["reports"] > 0 {
 				then := float64(before[f.name+"="+value]) / float64(before["reports"])
 				points := math.Round((share - then) * 100)
 				row.Change, row.Flat = signed(points)+" pts", points == 0
@@ -533,6 +535,22 @@ func percentile(h monitor.Histogram, q float64) (float64, bool) {
 		}
 	}
 	return 2 * monitor.LatencyBounds[len(monitor.LatencyBounds)-1], true
+}
+
+// changed compares a number with the one before it.
+func changed(now, before int) change {
+	if before == 0 {
+		return change{}
+	}
+	percent := math.Round((float64(now)/float64(before) - 1) * 100)
+	c := change{Text: signed(percent) + "%"}
+	switch {
+	case percent > 0:
+		c.Class = "up"
+	case percent < 0:
+		c.Class = "down"
+	}
+	return c
 }
 
 // signed writes a whole number with its sign: "+12", "−4" (a minus sign), "±0".
@@ -606,6 +624,7 @@ type chartData struct {
 	Clock    clockData   `json:"clock"`
 	Features featureData `json:"features"`
 	Weekdays []weekday   `json:"weekdays"` // Monday to Sunday
+	Week     []weekDay   `json:"week"`     // Monday to Sunday
 }
 
 // weekdayWeeks is how many weeks back the averages per weekday go.
@@ -616,6 +635,14 @@ const weekdayWeeks = 4
 type weekday struct {
 	Average *float64     `json:"average"`
 	Days    []dayReports `json:"days"`
+}
+
+// weekDay is the usage reports of one day of this week, or of last week for the weekdays that
+// aren't over yet. Reports is null without a full day of statistics (see fullDays).
+type weekDay struct {
+	Date    string `json:"date"` // YYYY-MM-DD, in Zurich
+	Reports *int   `json:"reports"`
+	Current bool   `json:"current"` // of this week
 }
 
 type dayReports struct {
@@ -711,7 +738,7 @@ func (p *Page) data() chartData {
 		}
 	}
 
-	d.Weekdays = weekdays(snap, now)
+	d.Weekdays, d.Week = weekdays(snap, now), week(snap, now)
 
 	d.Clock.Reports = make([]int, 24*6)
 	for i := range 7 {
@@ -724,29 +751,38 @@ func (p *Page) data() chartData {
 	return d
 }
 
-// weekdays averages the usage reports per weekday, over full days only: today isn't over, and
-// the first day with reports began before the statistics were turned on. Days on which the
-// server wasn't running at all are left out; days it ran without a report count as 0.
-func weekdays(snap monitor.Snapshot, now time.Time) []weekday {
+// fullDays returns a lookup of a past day's usage reports, by date, for full days only: the
+// first day with reports began before the statistics were turned on. Days on which the server
+// wasn't running at all are missing too; days it ran without a report count as 0.
+func fullDays(snap monitor.Snapshot) func(date string) (reports int, ok bool) {
 	first := ""
 	for date, d := range snap.Days {
 		if d.Usage["reports"] > 0 && (first == "" || date < first) {
 			first = date
 		}
 	}
+	return func(date string) (int, bool) {
+		d, ok := snap.Days[date]
+		return d.Usage["reports"], ok && first != "" && date > first
+	}
+}
+
+// mondayIndex numbers a weekday from 0 for Monday.
+func mondayIndex(t time.Time) int { return (int(t.Weekday()) + 6) % 7 }
+
+// weekdays averages the usage reports per weekday, over full days, without today.
+func weekdays(snap monitor.Snapshot, now time.Time) []weekday {
 	out := make([]weekday, 7)
 	for i := range out {
 		out[i].Days = []dayReports{}
 	}
-	if first == "" {
-		return out
-	}
+	reports := fullDays(snap)
 	for i := 1; i <= 7*weekdayWeeks; i++ {
 		day := now.AddDate(0, 0, -i)
 		date := day.Format(time.DateOnly)
-		if d, ok := snap.Days[date]; ok && date > first {
-			w := &out[(int(day.Weekday())+6)%7]
-			w.Days = append(w.Days, dayReports{Date: date, Reports: d.Usage["reports"]})
+		if n, ok := reports(date); ok {
+			w := &out[mondayIndex(day)]
+			w.Days = append(w.Days, dayReports{Date: date, Reports: n})
 		}
 	}
 	for i := range out {
@@ -758,6 +794,22 @@ func weekdays(snap monitor.Snapshot, now time.Time) []weekday {
 			average := float64(total) / float64(n)
 			out[i].Average = &average
 		}
+	}
+	return out
+}
+
+// week lists the usage reports of this week's days up to yesterday, and last week's from
+// today's weekday on.
+func week(snap monitor.Snapshot, now time.Time) []weekDay {
+	out := make([]weekDay, 7)
+	reports := fullDays(snap)
+	for i := 1; i <= 7; i++ {
+		day := now.AddDate(0, 0, -i)
+		d := weekDay{Date: day.Format(time.DateOnly), Current: i <= mondayIndex(now)}
+		if n, ok := reports(d.Date); ok {
+			d.Reports = &n
+		}
+		out[mondayIndex(day)] = d
 	}
 	return out
 }

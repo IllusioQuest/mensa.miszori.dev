@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -182,7 +183,7 @@ func TestPage(t *testing.T) {
 			t.Fatalf("%s: status %d", path, w.Code)
 		}
 		for _, want := range []string{"Version 1.2.3", "/static/app.css?v=abc123", "Mensa Irchel · lunch", "503 &lt;Service Unavailable&gt;",
-			"stale: last refresh", `data-chart="cpu"`, "1 reports, 0.1 a day", "<td>vegan</td><td class=\"num\">100%</td>", `data-chart="browsers"`,
+			"stale: last refresh", `data-chart="cpu"`, "00:00–24:00: 0 reports", "<td>vegan</td><td class=\"num\">0%</td>", `data-chart="browsers"`,
 			`href="#health">Health<span class="dot critical"`, "something needs a look"} {
 			if !strings.Contains(body, want) {
 				t.Errorf("%s: page lacks %q", path, want)
@@ -319,17 +320,17 @@ func TestUsageChange(t *testing.T) {
 	now := time.Date(2026, 12, 14, 12, 0, 0, 0, time.UTC)
 	day := func(back int) string { return now.AddDate(0, 0, -back).Format(time.DateOnly) }
 	snap := monitor.Snapshot{Days: map[string]monitor.Day{
-		day(0):  {Usage: map[string]int{"reports": 60, "diet=vegan": 15}}, // this week: 112 reports, 25% vegan
-		day(6):  {Usage: map[string]int{"reports": 52, "diet=vegan": 13}},
-		day(7):  {Usage: map[string]int{"reports": 100, "diet=vegan": 20}},    // the week before: 100, 20%
-		day(14): {Usage: map[string]int{"reports": 1000, "diet=vegan": 1000}}, // too old
+		day(0): {Usage: map[string]int{"reports": 1000, "diet=vegan": 1000}}, // today: not over
+		day(1): {Usage: map[string]int{"reports": 112, "diet=vegan": 28}},    // yesterday: 25% vegan
+		day(2): {Usage: map[string]int{"reports": 100, "diet=vegan": 20}},    // the day before: 20%
+		day(3): {Usage: map[string]int{"reports": 1000, "diet=vegan": 1000}}, // too old
 	}}
 	v := (&Page{}).usage(snap, now)
-	if v.Week != 112 || v.Change != "+12%" {
-		t.Errorf("total: %d reports, change %q", v.Week, v.Change)
+	if v.Yesterday != 112 || v.YesterdayChange != (change{"+12%", "up"}) || v.Date != "Sun 13.12." {
+		t.Errorf("yesterday, %s: %d reports, change %+v", v.Date, v.Yesterday, v.YesterdayChange)
 	}
 	for _, row := range v.Shares {
-		if row.Value == "vegan" && (row.Percent != "25%" || row.Change != "+5 pts") {
+		if row.Value == "vegan" && (row.Count != 28 || row.Percent != "25%" || row.Change != "+5 pts") {
 			t.Errorf("vegan: %+v", row)
 		}
 		if row.Value == "vegetarian" && row.Change != "±0 pts" {
@@ -349,16 +350,27 @@ func TestUsageChange(t *testing.T) {
 	at(0, "11:00", 30)
 	at(1, "13:00", 25)
 	at(1, "10:00", 50)
-	if v := (&Page{}).usage(snap, now); v.Day != 55 || v.DayChange != "+10%" {
-		t.Errorf("last 24 h: %d, change %q", v.Day, v.DayChange)
+	if v := (&Page{}).usage(snap, now); v.Day != 55 || v.DayChange != (change{"+10%", "up"}) {
+		t.Errorf("last 24 h: %d, change %+v", v.Day, v.DayChange)
 	}
 	if signed(-4) != "−4" {
 		t.Errorf("signed(-4) = %q", signed(-4))
 	}
-	// Without reports the week before, there's nothing to compare with.
-	delete(snap.Days, day(7))
-	if v := (&Page{}).usage(snap, now); v.Change != "" || v.Shares[0].Change != "" {
-		t.Errorf("change without a week before: %q, %q", v.Change, v.Shares[0].Change)
+	if c := changed(96, 100); c != (change{"−4%", "down"}) {
+		t.Errorf("a fall: %+v", c)
+	}
+	if c := changed(100, 100); c != (change{"±0%", ""}) {
+		t.Errorf("no change: %+v", c)
+	}
+	// Without reports the day before, there's nothing to compare with.
+	delete(snap.Days, day(2))
+	if v := (&Page{}).usage(snap, now); v.YesterdayChange != (change{}) || v.Shares[0].Change != "" {
+		t.Errorf("change without a day before: %+v, %q", v.YesterdayChange, v.Shares[0].Change)
+	}
+	// A yesterday without reports still lists every feature, for the chart beside the table.
+	delete(snap.Days, day(1))
+	if v := (&Page{}).usage(snap, now); v.Yesterday != 0 || len(v.Shares) == 0 || v.Shares[0].Percent != "0%" {
+		t.Errorf("without reports yesterday: %+v", v)
 	}
 }
 
@@ -635,6 +647,47 @@ func TestWeekdays(t *testing.T) {
 	set(28, 0)
 	if w := weekdays(snap, now); len(w[0].Days) != 1 || *w[0].Average != 30 {
 		t.Errorf("Mondays after the statistics began: %+v", w[0])
+	}
+}
+
+func TestWeek(t *testing.T) {
+	zone, _ := time.LoadLocation("Europe/Zurich")
+	wednesday := time.Date(2026, 12, 16, 12, 0, 0, 0, zone)
+	snap := monitor.Snapshot{Days: map[string]monitor.Day{}}
+	for i := range 12 { // 5.12. to 16.12., each day as many reports as its date
+		day := wednesday.AddDate(0, 0, -i)
+		snap.Days[day.Format(time.DateOnly)] = monitor.Day{Usage: map[string]int{"reports": day.Day()}}
+	}
+	show := func(now time.Time) string {
+		var out []string
+		for _, d := range week(snap, now) {
+			s := "none"
+			if d.Reports != nil {
+				s = strconv.Itoa(*d.Reports)
+			}
+			if !d.Current {
+				s += " old"
+			}
+			out = append(out, d.Date[8:]+"="+s)
+		}
+		return strings.Join(out, ", ")
+	}
+	// This week up to yesterday; from today's weekday on, last week.
+	if got, want := show(wednesday), "14=14, 15=15, 09=9 old, 10=10 old, 11=11 old, 12=12 old, 13=13 old"; got != want {
+		t.Errorf("on a Wednesday: %s, want %s", got, want)
+	}
+	if got, want := show(wednesday.AddDate(0, 0, -2)), "07=7 old, 08=8 old, 09=9 old, 10=10 old, 11=11 old, 12=12 old, 13=13 old"; got != want {
+		t.Errorf("on a Monday: %s, want %s", got, want)
+	}
+	if got, want := show(wednesday.AddDate(0, 0, 4)), "14=14, 15=15, 16=16, 17=none, 18=none, 19=none, 13=13 old"; got != want {
+		t.Errorf("on a Sunday: %s, want %s", got, want)
+	}
+	// The day the statistics began isn't a full one.
+	for i := 2; i < 12; i++ {
+		delete(snap.Days, wednesday.AddDate(0, 0, -i).Format(time.DateOnly))
+	}
+	if got, want := show(wednesday), "14=none, 15=none, 09=none old, 10=none old, 11=none old, 12=none old, 13=none old"; got != want {
+		t.Errorf("begun yesterday: %s, want %s", got, want)
 	}
 }
 

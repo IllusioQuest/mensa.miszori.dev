@@ -58,6 +58,12 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
 .part-head h1 { font-size: 2rem; font-weight: 700; letter-spacing: -0.035em; line-height: 1.15; scroll-margin-top: 120px; }
 .part-head h1 .status { font-size: 0.85rem; letter-spacing: 0; vertical-align: 0.35em; margin-left: 8px; }
 .part-head p { color: var(--text-sub); font-size: 0.9rem; margin-top: 4px; }
+/* The server's time, at the right of the first heading. */
+.part-title { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 16px; }
+.clock { margin-left: auto; white-space: nowrap; }
+.clock time { margin-left: 6px; font-size: 1.15rem; font-weight: 700; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.part-head .live-note:empty { display: none; }
+.part-head .live-note { color: var(--text); font-weight: 600; }
 .part { scroll-margin-top: 110px; }
 @media (min-width: 1000px) { .part { scroll-margin-top: 64px; } }
 .part-head + .block { border-top: 0; }
@@ -127,8 +133,9 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
 .plot text { fill: var(--text-sub); font-family: var(--font-sans); font-size: 11px; font-variant-numeric: tabular-nums; }
 .plot .grid { stroke: var(--line); stroke-width: 1; }
 .plot .axis { stroke: var(--border); stroke-width: 1; }
-.plot .bar { fill: var(--text); }
+.plot .bar, .swatch .bar { fill: var(--text); }
 .plot .bar.critical { fill: var(--red-mark); }
+.plot .bar.old, .swatch .bar.old { fill: var(--old); }
 .plot .line { fill: none; stroke: var(--text); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .plot .point { fill: var(--text); }
 /* The day's quarters, behind the data and grey, so they don't read as data: midnight a thin
@@ -141,13 +148,15 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
 .plot .marker { fill: var(--text); stroke: var(--bg); stroke-width: 2; }
 .plot .hovering .bar { opacity: 0.35; }
 .plot .hovering .bar.on { opacity: 1; }
-/* The averages per weekday: seven bars, each with its number. Nothing to drag. */
+/* The averages per weekday, and this week: seven bars, each with its number. Nothing to drag. */
 .weekdays { max-width: 640px; }
+.weekdays .readout { flex-basis: 100%; text-align: right; } /* a line of its own in both, so they line up */
 .weekdays .plot { cursor: default; }
 .weekdays .plot svg { pointer-events: none; } /* redrawn under the pointer: Safari then misses that it leaves */
 .weekdays .plot .value { fill: var(--text); font-size: 12px; font-weight: 600; }
 .weekdays .legend { min-height: 1.5em; color: var(--text-sub); }
 .weekdays .legend-num { color: var(--text); }
+.weekdays .plot .value.old { fill: var(--text-sub); }
 .plot .hint { fill: var(--text-sub); font-size: 12px; }
 
 /* ---------- Tables ---------- */
@@ -181,10 +190,13 @@ td.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 caption .status { font-size: 0.8rem; margin-left: 8px; }
 
 /* Usage shares: a feature's values in one group, without lines between them. A change is
-   plain text with its sign: more or less use of a feature is neither good nor bad. */
+   plain text with its sign: more or less use of a feature is neither good nor bad. More or
+   fewer browsers is: green or red. */
 .change { font-weight: 600; color: var(--text); padding-left: 12px; }
 .change.flat { font-weight: 400; color: var(--text-sub); }
 .tile-value .change { font-size: 1rem; padding-left: 4px; letter-spacing: 0; }
+.change.up { color: var(--up); }
+.change.down { color: var(--down); }
 table.shares { width: auto; }
 table.shares tr:not(.first) td { border-top: 0; }
 .meter { display: block; margin-top: 5px; }
@@ -203,6 +215,13 @@ table.shares tr[data-key]:focus-visible { outline: 2px solid var(--text); outlin
   :root:not([data-theme='light']) { --cat-0: #338ced; --cat-1: #e76624; --cat-2: #00a888; --cat-3: #d28e05; --cat-4: #e24d8b; --cat-5: #0aac23; }
 }
 :root[data-theme='dark'] { --cat-0: #338ced; --cat-1: #e76624; --cat-2: #00a888; --cat-3: #d28e05; --cat-4: #e24d8b; --cat-5: #0aac23; }
+/* The text of a rise and a fall (darker than the dots in light mode, to be readable), and the
+   bars of last week. */
+:root { --up: #0b7a4b; --down: #c62a2f; --old: #a3a3a3; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) { --up: var(--green-mark); --down: var(--red-mark); --old: #6e6e6e; }
+}
+:root[data-theme='dark'] { --up: var(--green-mark); --down: var(--red-mark); --old: #6e6e6e; }
 .seg.s0 { fill: var(--cat-0); }
 .seg.s1 { fill: var(--cat-1); }
 .seg.s2 { fill: var(--cat-2); }
