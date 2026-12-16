@@ -5,11 +5,42 @@ on one page, with prices, photos and allergens. It started as *UniEats* at VISCo
 (team VISard Lizards). It was then rewritten from scratch as one small Go program with no
 database and no accounts. The code was written with AI under my direction.
 
-![Opening two dishes, starring one so it moves to the top, then picking another day in the calendar](docs/images/demo.gif)
+![Opening a dish, starring a canteen so it moves to the top, then picking another day in the calendar](docs/images/demo.gif)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Go](https://img.shields.io/badge/server-Go-00ADD8)
 ![Docker](https://img.shields.io/badge/runs%20in-Docker-2496ED)
+
+## Why Mensaplan Zürich
+
+The most complete and the fastest way to see what's for lunch in Zürich, on any phone, with no
+app to install.
+
+| | **This** | Official sites<br>([ETH](https://ethz.ch/de/campus/erleben/gastronomie-und-einkaufen/gastronomie/menueplaene.html), [UZH](https://www.mensa.uzh.ch/)) | [ETH Mensa](https://apps.apple.com/app/id1613899399) | [MensaZH](https://github.com/fflopsi/mensa-zh) | [Zmittag](https://lukasaxelsen.github.io/eth-uzh-zmittag/) | [Ask Claude](https://claude.ai) |
+|---|:-:|:-:|:-:|:-:|:-:|:-:|
+| ETH and UZH together | ✅ | ❌ | ✅ | ✅ | ✅ | ✅² |
+| Favourite canteens on top | ✅ | ❌ | ❌¹ | ✅ | ❌ | ✅² |
+| Starred dishes, marked on any day | ✅ | ❌ | ❌ | ❌ | ❌ | ✅² |
+| Vegetarian or vegan only | ✅ | ✅³ | ❌ | ✅ | ❌ | ✅² |
+| Hide your allergens | ✅ | ✅⁴ | ✅ | ❌ | ❌ | ✅² |
+| Nutrition values | ✅ | ✅ | ❌ | ✅ | ✅ | ✅² |
+| Budget limit for your price group | ✅ | ❌ | ❌ | ❌ | ❌ | ✅² |
+| Nearest canteen first | ✅ | ❌ | ❌ | ❌ | ❌ | ✅² |
+| Works offline | ✅⁵ | ❌ | ✅ | ✅ | ❌ | ❌ |
+| Exact menus, straight from the source | ✅ | ✅ | ✅ | ✅ | ✅ | ❌⁶ |
+| No install, any phone | ✅ | ✅ | ❌ | ❌ | ✅ | ❌⁷ |
+
+¹ It moves the canteens you open most to the top on its own.\
+² Only if you ask for it.\
+³ Only on UZH's menu pages, one canteen at a time.\
+⁴ Only on UZH's menu pages, one canteen at a time, and only gluten and lactose.\
+⁵ Every day it offers (up to ten) is saved, photos included.\
+⁶ A language model can skip or misread a dish.\
+⁷ It needs a Claude account.
+
+Compared in December 2026.
+
+[![Open mensa.miszori.dev](https://img.shields.io/badge/open-mensa.miszori.dev-19c37d?style=for-the-badge)](https://mensa.miszori.dev)
 
 ## Features
 
@@ -40,35 +71,6 @@ database and no accounts. The code was written with AI under my direction.
   such as which allergens or dishes), without any ID. A
   setting turns it off, and it is never sent when the browser asks sites not to track.
 - **German and English, light and dark.** The language follows the browser until you pick one.
-
-## Why Mensaplan Zürich
-
-The most complete and the fastest way to see what's for lunch in Zürich, on any phone, with no
-app to install.
-
-| | **This** | Official sites<br>([ETH](https://ethz.ch/de/campus/erleben/gastronomie-und-einkaufen/gastronomie/menueplaene.html), [UZH](https://www.mensa.uzh.ch/)) | [ETH Mensa](https://apps.apple.com/app/id1613899399) | [MensaZH](https://github.com/fflopsi/mensa-zh) | [Zmittag](https://lukasaxelsen.github.io/eth-uzh-zmittag/) | [Ask Claude](https://claude.ai) |
-|---|:-:|:-:|:-:|:-:|:-:|:-:|
-| Favourite canteens on top | ✅ | ❌ | ❌¹ | ✅ | ❌ | ✅² |
-| Starred dishes, marked on any day | ✅ | ❌ | ❌ | ❌ | ❌ | ✅² |
-| Vegetarian or vegan only | ✅ | ✅³ | ❌ | ✅ | ❌ | ✅² |
-| Hide your allergens | ✅ | ✅⁴ | ✅ | ❌ | ❌ | ✅² |
-| Budget limit for your price group | ✅ | ❌ | ❌ | ❌ | ❌ | ✅² |
-| Nearest canteen first | ✅ | ❌ | ❌ | ❌ | ❌ | ✅² |
-| Works offline | ✅⁵ | ❌ | ✅ | ✅ | ❌ | ❌ |
-| Exact menus, straight from the source | ✅ | ✅ | ✅ | ✅ | ✅ | ❌⁶ |
-| No install, any phone | ✅ | ✅ | ❌ | ❌ | ✅ | ❌⁷ |
-
-¹ It moves the canteens you open most to the top on its own.\
-² Only if you ask for it.\
-³ Only on UZH's menu pages, one canteen at a time.\
-⁴ Only on UZH's menu pages, one canteen at a time, and only gluten and lactose.\
-⁵ Every day it offers (up to ten) is saved, photos included.\
-⁶ A language model can skip or misread a dish.\
-⁷ It needs a Claude account.
-
-Compared in October 2026.
-
-[![Open mensa.miszori.dev](https://img.shields.io/badge/open-mensa.miszori.dev-19c37d?style=for-the-badge)](https://mensa.miszori.dev)
 
 ## Quick start
 
