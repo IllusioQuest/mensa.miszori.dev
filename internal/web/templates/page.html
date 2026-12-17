@@ -335,6 +335,13 @@
           <button class="switch" type="button" role="switch" aria-checked="false" aria-labelledby="set-noFooter" data-setting="noFooter"></button>
         </div>
       </div>
+      <!-- Only in the Informatiker mode, which it turns off (see setMode in app.js). -->
+      <div class="setting" data-mode-text="informatiker">
+        <div class="setting-head">
+          <h4 id="set-mode"><code>{{call .B "setMode"}}</code></h4>
+          <button class="switch" type="button" role="switch" aria-checked="true" aria-labelledby="set-mode" id="mode-switch"></button>
+        </div>
+      </div>
       {{- if .Stats}}
       <!-- On unless turned off (data-default): see sendStats in app.js. -->
       <div class="setting">

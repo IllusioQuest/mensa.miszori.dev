@@ -462,3 +462,15 @@ func TestModeTexts(t *testing.T) {
 		t.Errorf("tr(dinner) = %s, want it once", got)
 	}
 }
+
+func TestISODates(t *testing.T) {
+	day := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	want := `<span data-mode-text=""><span lang="en">Thu 17</span><span lang="de">Do 17</span></span>` +
+		`<span data-mode-text="informatiker">2026-12-17</span>`
+	if got := string(dated(both(shortDay("en", day), shortDay("de", day)), both(day.Format(time.DateOnly), ""))); got != want {
+		t.Errorf("dated = %s\nwant %s", got, want)
+	}
+	if got := isoMonthSpan(day, day.AddDate(0, 1, 0)); got != "2026-12 – 2027-01" {
+		t.Errorf("isoMonthSpan = %q", got)
+	}
+}

@@ -65,6 +65,14 @@ inEachBrowser((t) => {
         assert.doesNotMatch(await s.page.locator('body').innerText(), /[äöüÄÖÜ]/);
         const names = await s.page.$$eval('.dish:not([hidden]) .name-text', (els) => els.filter((el) => el.offsetParent).map((el) => el.innerText));
         assert.ok(names.length > 0 && names.every((name) => !/\s/.test(name) && name.includes('_')), JSON.stringify(names));
+        assert.match(await s.page.locator('.status.open').first().innerText(), /^200 OK · TTL (\d+ min|\d+h \d\d)$/);
+        assert.equal(await s.page.locator('#when-day').innerText(), zurichToday());
+        assert.match(await s.page.evaluate(() => document.querySelector('.cal-month [data-mode-text="informatiker"]').textContent),
+          /^\d{4}-\d{2}( – \d{4}-\d{2})?$/);
+        assert.match(await s.page.evaluate(() => getComputedStyle(document.body).fontFamily), /^"JetBrains Mono/);
+        await s.page.evaluate(() => { document.getElementById('no-results').hidden = false; });
+        assert.equal(await s.page.locator('#no-results').innerText(), '404 Not Found');
+        await s.page.evaluate(() => { document.getElementById('no-results').hidden = true; });
 
         await s.page.click('#open-settings');
         await s.page.waitForFunction(() => document.getElementById('settings').open);
@@ -84,9 +92,19 @@ inEachBrowser((t) => {
         await search.click();
         assert.notEqual(await search.getAttribute('aria-checked'), before);
         await search.click();
+        if (reload) break;
         await s.page.keyboard.press('Escape');
         await s.page.waitForFunction(() => !document.getElementById('settings').open);
       }
+
+      // Its own switch, in the settings, turns it off.
+      assert.equal(await s.page.locator('#set-mode').innerText(), 'informatiker');
+      await Promise.all([s.page.waitForEvent('load'), s.page.click('#mode-switch')]);
+      assert.equal(await s.page.evaluate(() => document.documentElement.dataset.mode), undefined);
+      assert.equal(await s.page.evaluate(() => JSON.parse(localStorage.getItem('mp')).mode), undefined);
+      assert.equal(await s.page.locator('.brand').innerText(), 'Mensaplan Zürich');
+      assert.equal(await s.page.locator('.status.open').first().innerText().then((text) => text.split(' · ')[0]), 'Offen');
+      assert.equal(await s.page.locator('#set-mode').isVisible(), false);
       assert.deepEqual(s.errors, []);
     } finally {
       await s.close();

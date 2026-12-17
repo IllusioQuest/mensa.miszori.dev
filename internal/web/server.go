@@ -271,18 +271,20 @@ func (s *Server) buildPage(lang, requested, meal string, now time.Time) pageData
 		Version: s.version,
 		Launch:  s.launch,
 		Date:    date, IsToday: date == today,
-		DayLabel: both(shortDay("en", day), shortDay("de", day)),
+		DayLabel: dated(both(shortDay("en", day), shortDay("de", day)), both(day.Format(time.DateOnly), "")),
 	}
 	switch {
 	case len(dates) == 0:
 		p.Notice = tr("nothingYet")
 	case unreadable:
-		p.Notice = both(translate("en", "unreadableDay", longDay("en", day)), translate("de", "unreadableDay", longDay("de", day)))
+		p.Notice = dated(both(translate("en", "unreadableDay", longDay("en", day)), translate("de", "unreadableDay", longDay("de", day))),
+			both(translate("en", "unreadableDay", day.Format(time.DateOnly)), translate("de", "unreadableDay", day.Format(time.DateOnly))))
 	case requested == "" && date != today:
 		todayTime, _ := time.ParseInLocation(time.DateOnly, today, s.Zone)
-		p.Notice = both(
+		p.Notice = dated(both(
 			translate("en", "noMenusToday", longDay("en", todayTime), longDay("en", day)),
-			translate("de", "noMenusToday", longDay("de", todayTime), longDay("de", day)))
+			translate("de", "noMenusToday", longDay("de", todayTime), longDay("de", day))),
+			both(translate("en", "noMenusToday", today, date), translate("de", "noMenusToday", today, date)))
 	}
 	p.Calendar = buildCalendar(dates, date, s.Zone)
 	for _, c := range s.Catalog.Campuses {
@@ -676,7 +678,7 @@ func buildCalendar(dates []string, selected string, zone *time.Location) calenda
 	first, _ := time.ParseInLocation(time.DateOnly, dates[0], zone)
 	last, _ := time.ParseInLocation(time.DateOnly, dates[len(dates)-1], zone)
 	var c calendar
-	c.Month = both(monthSpan("en", first, last), monthSpan("de", first, last))
+	c.Month = dated(both(monthSpan("en", first, last), monthSpan("de", first, last)), both(isoMonthSpan(first, last), ""))
 	monday := time.Date(2024, 1, 1, 12, 0, 0, 0, zone) // a Monday
 	for i := range 7 {
 		d := monday.AddDate(0, 0, i)
@@ -710,6 +712,15 @@ func buildCalendar(dates []string, selected string, zone *time.Location) calenda
 		c.Weeks = append(c.Weeks, week)
 	}
 	return c
+}
+
+// isoMonthSpan is monthSpan in ISO 8601: "2026-12", or "2026-12 – 2027-01".
+func isoMonthSpan(first, last time.Time) string {
+	from, to := first.Format("2006-01"), last.Format("2006-01")
+	if from == to {
+		return from
+	}
+	return from + " – " + to
 }
 
 // monthSpan names the month of first, or both months when last is in a later one.

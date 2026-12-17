@@ -31,6 +31,22 @@ func both(en, de string) template.HTML {
 	return template.HTML(`<span lang="en">` + html.EscapeString(en) + `</span><span lang="de">` + html.EscapeString(de) + `</span>`)
 }
 
+// isoDates are the modes that write dates in ISO 8601, like 2026-12-17.
+var isoDates = []string{"informatiker"}
+
+// dated is normal, a text with a date in it, and iso, the same text with the date in ISO 8601,
+// for the modes that write dates so (isoDates); app.css shows the one of the page's mode.
+func dated(normal, iso template.HTML) template.HTML {
+	if normal == iso {
+		return normal
+	}
+	variants := ""
+	for _, mode := range isoDates {
+		variants += `<span data-mode-text="` + mode + `">` + string(iso) + `</span>`
+	}
+	return template.HTML(`<span data-mode-text="">` + string(normal) + `</span>` + variants)
+}
+
 // tr is an interface text in both languages, formatted with args like fmt.Sprintf. A text that
 // differs in a mode (see modeTexts) is there in every mode, each in a
 // <span data-mode-text="mode">, "" for the page without a mode; app.css shows only those of the

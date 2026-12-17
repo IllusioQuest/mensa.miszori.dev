@@ -203,12 +203,18 @@
     }).format(new Date());
   }
 
-  // Today's date in Zurich as "YYYY-MM-DD", like the server's dates.
-  function zurichDate() {
+  // The date of a time (a Date or milliseconds) in Zurich as "YYYY-MM-DD", like the server's
+  // dates and ISO 8601.
+  function isoDate(time) {
     const parts = Object.fromEntries(new Intl.DateTimeFormat('en', {
       timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit',
-    }).formatToParts(new Date()).map((p) => [p.type, p.value]));
+    }).formatToParts(time).map((p) => [p.type, p.value]));
     return `${parts.year}-${parts.month}-${parts.day}`;
+  }
+
+  // Today's date in Zurich as "YYYY-MM-DD".
+  function zurichDate() {
+    return isoDate(new Date());
   }
 
   // hours looks like "11:15-14:00 17:30-19:30".
@@ -308,7 +314,7 @@
       label.hidden = false;
       label.className = `status ${closes ? 'open' : 'closed'}`;
       setText(label, closes ? 'open' : 'closed');
-      if (closes) label.append(` · ${timeLeft(closes)}`);
+      if (closes) label.append(` · ${mode() ? 'TTL ' : ''}${timeLeft(closes)}`);
     }
     if (settings.open === true) apply();
   }
@@ -1048,7 +1054,8 @@
     const label = [...whenDay.childNodes];
     const current = document.querySelector('.cal [aria-current="page"]');
     const { shortEn: en, shortDe: de } = link.dataset;
-    whenDay.replaceChildren(...(en === de ? [en] : [['en', en], ['de', de]].map(([lang, text]) =>
+    if (mode()) whenDay.replaceChildren(link.parentElement.dataset.date);
+    else whenDay.replaceChildren(...(en === de ? [en] : [['en', en], ['de', de]].map(([lang, text]) =>
       Object.assign(document.createElement('span'), { lang, textContent: text }))));
     current?.removeAttribute('aria-current');
     link.setAttribute('aria-current', 'page');
@@ -1823,6 +1830,7 @@
     labelSelects();
     fitControls();
     showPhotos();
+    refreshStatus();
     if (mode() === 'informatiker') nerdText();
   }
 
@@ -1885,6 +1893,11 @@
   document.getElementById('cs-yes').addEventListener('click', async () => {
     await closeSheet(question);
     setMode('informatiker');
+  });
+  // In the mode, its switch in the settings, on: switching it off leaves the mode.
+  document.getElementById('mode-switch').addEventListener('click', (e) => {
+    e.currentTarget.setAttribute('aria-checked', 'false');
+    setMode('');
   });
   // Photos that already failed before this script ran.
   for (const img of document.querySelectorAll('.thumb')) {
@@ -2232,9 +2245,13 @@
   function showOffline() {
     const saved = Number(body.dataset.saved) || shownAt;
     offlineNotice.hidden = false;
-    setText(document.getElementById('offline-text'), 'offline', new Intl.DateTimeFormat('de-CH', {
-      timeZone: 'Europe/Zurich', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
-    }).format(saved).replace(',', ''));
+    setText(document.getElementById('offline-text'), 'offline', mode()
+      ? `${isoDate(saved)}T${new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Zurich', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+      }).format(saved)}`
+      : new Intl.DateTimeFormat('de-CH', {
+        timeZone: 'Europe/Zurich', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit',
+      }).format(saved).replace(',', ''));
   }
 
   // Offline, only the days the worker saved can open: any other would wait for a connection
@@ -2289,9 +2306,9 @@
   // day and today has no menus ("No menus for Saturday 31 October. Showing Monday 2 November.").
   function showSavedDayNotice() {
     if (new URL(location.href).searchParams.has('day') || body.dataset.date === zurichDate()) return;
-    const long = (lang, date) => new Intl.DateTimeFormat(lang === 'de' ? 'de-CH' : 'en-GB', {
+    const long = (lang, date) => (mode() ? isoDate(date) : new Intl.DateTimeFormat(lang === 'de' ? 'de-CH' : 'en-GB', {
       timeZone: 'Europe/Zurich', weekday: 'long', day: 'numeric', month: 'long',
-    }).format(date);
+    }).format(date));
     const shown = new Date(`${body.dataset.date}T12:00:00Z`);
     const el = Object.assign(document.createElement('p'), { className: 'notice' });
     el.append(...['en', 'de'].map((lang) => {

@@ -603,6 +603,11 @@ dialog.sheet.question { max-width: 420px; }
 .question-answers .chip { min-width: 84px; padding: 9px 18px; font-size: 0.9rem; }
 
 /* ---------- The Informatiker mode (html[data-mode='informatiker'], see app.js) ---------- */
+/* All of it in monospace, but the formula. */
+html[data-mode='informatiker'] { --font-sans: var(--font-mono); }
+#set-mode code { font: inherit; }
+/* "503 Service Unavailable" is too wide for a phone's line: it breaks, "200 OK · TTL 45 min" not. */
+html[data-mode='informatiker'] .status { white-space: normal; text-align: right; max-width: 21ch; }
 /* The budget's heading is a formula: max over the dishes shown of their price. */
 .formula { font-family: 'Times New Roman', Times, serif; font-size: 1.1em; font-weight: 400; white-space: nowrap; }
 .formula var { font-style: italic; }
