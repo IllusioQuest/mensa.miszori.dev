@@ -1,7 +1,7 @@
 {
   "name": "mensaplan-browser-tests",
   "private": true,
-  "description": "Browser tests of the site's JavaScript (app.js, sw.js) in Chrome and WebKit, see the README.",
+  "description": "Browser tests of the site's JavaScript (app.js, sw.js) in Chrome and WebKit, see CONTRIBUTING.md.",
   "type": "module",
   "scripts": {
     "test": "node --test --test-concurrency=1 \"tests/*.test.mjs\"",
