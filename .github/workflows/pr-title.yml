@@ -1,0 +1,25 @@
+name: PR title
+
+# Pull requests are squashed into one commit on main, named after the pull request's title, and
+# the release notes list those commits. So the title must be a Conventional Commit.
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  title:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the title
+        env:
+          # Through the environment, never in the script itself: anyone can write a title.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          types='feat|fix|docs|test|perf|refactor|style|build|ci|chore|revert'
+          if [[ ! "$TITLE" =~ ^($types)(\([a-z0-9._/-]+\))?!?:\ [^\ ] ]]; then
+            echo "::error::The title must look like 'fix(web): show the prices again'. Types: ${types//|/, }. See CONTRIBUTING.md."
+            exit 1
+          fi

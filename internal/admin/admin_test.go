@@ -29,6 +29,7 @@ import (
 	"mensaplan/internal/menu"
 	"mensaplan/internal/monitor"
 	"mensaplan/internal/photos"
+	"mensaplan/internal/stats"
 )
 
 // keyServer serves a JSON Web Key Set like Cloudflare's /cdn-cgi/access/certs, and counts the
@@ -241,12 +242,17 @@ func TestPage(t *testing.T) {
 	page := httptest.NewRecorder()
 	p.ServeHTTP(page, httptest.NewRequest(http.MethodGet, "/admin", nil))
 	rows := regexp.MustCompile(`data-key="([^"]+)"`).FindAllStringSubmatch(page.Body.String(), -1)
-	if len(rows) != 32 {
-		t.Errorf("%d rows in the usage table", len(rows))
-	}
+	shown := map[string]bool{}
 	for _, m := range rows {
+		field, _, _ := strings.Cut(html.UnescapeString(m[1]), "=")
+		shown[field] = true
 		if c := f.Counts[html.UnescapeString(m[1])]; len(c) != monitor.KeepDays || c[monitor.KeepDays-1] == nil {
 			t.Errorf("no reports per day for the row %s", m[1])
+		}
+	}
+	for field := range stats.Fields {
+		if !shown[field] {
+			t.Errorf("the usage table has no row for %q: add it to usageFields", field)
 		}
 	}
 	at := time.Now().In(zone)

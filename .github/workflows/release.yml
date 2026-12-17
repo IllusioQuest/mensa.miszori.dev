@@ -1,8 +1,7 @@
 name: Release
 
 # Pushing a tag such as v1.0.0 creates the GitHub Release for it. Its notes list the commits
-# since the previous tag (GitHub's own generated notes only list pull requests, and most changes
-# are pushed to main directly).
+# since the previous tag: one for each pull request, named after its title (see pr-title.yml).
 
 on:
   push:

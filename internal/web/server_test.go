@@ -350,10 +350,12 @@ func TestLineLabel(t *testing.T) {
 
 // A dish's diet shows as an icon named in each language; an unknown diet shows none.
 func TestDietIcon(t *testing.T) {
-	if got := string(dietIcon("vegan")); got != `<span class="diet-icon" role="img" aria-label="vegan" title="vegan"><svg aria-hidden="true"><use href="#diet-vegan"/></svg></span>` {
+	// The same word in both languages: one icon, for both.
+	got := string(dietIcon("vegan"))
+	if strings.Count(got, "<svg") != 1 || !strings.Contains(got, `aria-label="vegan"`) || !strings.Contains(got, `href="#diet-vegan"`) || strings.Contains(got, "lang=") {
 		t.Errorf("vegan: %s", got)
 	}
-	got := string(dietIcon("meat"))
+	got = string(dietIcon("meat"))
 	if !strings.Contains(got, `lang="en" role="img" aria-label="meat"`) || !strings.Contains(got, `lang="de" role="img" aria-label="Fleisch"`) {
 		t.Errorf("meat: %s", got)
 	}

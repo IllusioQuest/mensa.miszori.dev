@@ -200,8 +200,8 @@ All images are pinned by digest: Caddy in `docker-compose.yml`, Go and the runti
 ### Versions
 
 The running version is in the file `VERSION` (e.g. `1.0.0`). `/healthz` and the start-up log
-show it. To release, raise it in the release commit, then tag that commit with the same number
-and push the tag:
+show it. To release, raise it in a pull request. Once that is merged, update your `main`, tag its
+commit with the same number and push the tag (only the repository's owner can push `v*` tags):
 
 ```bash
 git tag v1.0.0
@@ -317,6 +317,12 @@ Keep the server and the images up to date. ETH's API is called with the client i
 itself uses. FOOD2050 is read from its website, so if the site changes, UZH menus stop updating
 while the tests still pass. Watch the logs for `FOOD2050 refresh failed` and `FOOD2050 canteen
 has no dishes`, or `/healthz` for `stale` and `empty`.
+
+## Contributing
+
+Feedback, fixes and ideas are very welcome: this is an app for students, and the best changes fix
+something that bothers many of them. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start, for
+example by adding a canteen, which needs no programming.
 
 ## License
 
