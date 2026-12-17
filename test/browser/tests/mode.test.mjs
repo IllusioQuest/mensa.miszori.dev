@@ -81,10 +81,15 @@ inEachBrowser((t) => {
           starred: document.querySelector('[data-open-page="star"] .nav-title').innerText,
           search: document.getElementById('set-search').innerText,
           budget: document.getElementById('budget-title').innerText,
+          sorting: document.querySelector('#settings .group-title').innerText,
+          language: document.querySelector('#lang-setting h4').innerText,
+          theme: document.querySelector('[data-setting="theme"]').closest('.setting-head').querySelector('h4').innerText,
+          app: document.querySelector('#app-setting h4 [data-mode-text="informatiker"]').textContent,
           switches: [...document.querySelectorAll('#settings .switch')].map((el) => getComputedStyle(el, '::before').content + getComputedStyle(el, '::after').content),
         }));
         assert.equal(settings.starred, 'Markierte Knoten');
         assert.equal(settings.search, 'Binaerer Suchbaum');
+        assert.deepEqual([settings.sorting, settings.language, settings.theme, settings.app], ['Comparator', 'Σ*', 'Theme', 'npm install mensaplan']);
         assert.match(settings.budget, /^max\s*g ∈ angezeigteGerichte\s*c\(g\)$/);
         assert.ok(settings.switches.length > 0 && settings.switches.every((c) => /^"=""(true|false)"$/.test(c)), JSON.stringify(settings.switches));
         // A tap flips a switch, and it reads the other value then.
@@ -106,6 +111,37 @@ inEachBrowser((t) => {
       assert.equal(await s.page.locator('.brand').innerText(), 'Mensaplan Zürich');
       assert.equal(await s.page.locator('.status.open').first().innerText().then((text) => text.split(' · ')[0]), 'Offen');
       assert.equal(await s.page.locator('#set-mode').isVisible(), false);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
+  test('the Konami code lets it rain words in the Informatiker mode, and does nothing without it', async () => {
+    const s = await openSite(t);
+    const konami = async () => {
+      for (const key of ['ArrowUp', 'ArrowUp', 'ArrowDown', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'ArrowLeft', 'ArrowRight', 'b', 'a']) {
+        await s.page.keyboard.press(key);
+      }
+    };
+    try {
+      await konami();
+      await s.page.waitForTimeout(300);
+      assert.equal(await s.page.locator('#matrix-rain').count(), 0);
+      assert.equal(await s.page.evaluate(() => document.documentElement.dataset.mode), undefined);
+
+      await s.page.evaluate(() => localStorage.setItem('mp', JSON.stringify({ mode: 'informatiker', search: true })));
+      await s.page.reload();
+      // Typed into the search field, it is just text.
+      await s.page.focus('#search');
+      await konami();
+      assert.equal(await s.page.locator('#matrix-rain').count(), 0);
+      assert.equal(await s.page.inputValue('#search'), 'ba');
+      await s.page.evaluate(() => document.activeElement.blur());
+
+      await konami();
+      await s.page.waitForSelector('#matrix-rain');
+      await s.page.waitForSelector('#matrix-rain', { state: 'detached', timeout: 15000 });
       assert.deepEqual(s.errors, []);
     } finally {
       await s.close();
