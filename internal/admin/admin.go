@@ -1,7 +1,7 @@
 // Package admin serves /admin: a page for the site's operator showing what happens behind the
 // scenes: the server's load, the menu refreshes, the photo downloads and the latest warnings
 // and errors (see package monitor), and the anonymous usage statistics. Its buttons fetch menus
-// and photos again (manage.go).
+// and photos again, and acknowledge warnings and errors (manage.go).
 //
 // It is meant to sit behind Cloudflare Access, which asks for the login; every request is
 // checked for Access's signed token as well (see Access). Without Access configured, main.go
@@ -104,6 +104,7 @@ func (p *Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 type view struct {
 	Problems      bool // something in the health part needs a look: it gets a red dot
+	Unseen        unseen
 	Now           string
 	Clock         string // the time of day, with seconds
 	ClockMS       int64  // the same as Unix milliseconds, from which admin.js goes on
@@ -121,6 +122,14 @@ type view struct {
 	CanFetch      bool     // there is a Fetcher
 	Targets       []target // what Manage can fetch
 	Failing       []target // those whose latest fetch failed
+}
+
+// unseen is what hasn't been acknowledged yet. That is only about warnings and errors, which
+// stay after their cause has gone; what fails right now is a problem in any case.
+type unseen struct {
+	Text   string // e.g. "server errors, 3 warnings or errors in the log"; "" if there is nothing
+	Status string // the class of the status dot: "closed" if it makes a problem, else "warn"
+	Until  int64  // when the page was made, in Unix nanoseconds: what came later wasn't on it
 }
 
 type usageView struct {
@@ -184,6 +193,7 @@ type runRow struct {
 	Status                     string
 	Error                      string // ETH's and FOOD2050's errors in full: the table cuts them
 	Manual                     bool   // started under Manage
+	Photo                      bool   // started for a deleted photo
 	Cells                      []cell // ETH, then each menu page: shown when the row is clicked
 }
 
@@ -224,16 +234,36 @@ func (p *Page) view(refreshes int) view {
 	v.Runs = p.runs(snap, refreshes)
 	v.Photos = p.photos(now)
 	v.Usage = p.usage(snap, now)
+	logged := 0 // warnings and errors in the list that aren't acknowledged
 	if p.Monitor.Logs != nil {
 		entries := p.Monitor.Logs.Entries()
 		v.Logs = p.logRows(entries, now)
+		for i := range v.Logs {
+			v.Logs[i].Acked = !v.Logs[i].latest.After(snap.Acked)
+		}
 		for _, e := range entries {
+			if !e.Time.After(snap.Acked) {
+				break // newest first: the others are acknowledged too
+			}
+			logged++
 			if e.Level >= slog.LevelError && now.Sub(e.Time) < 24*time.Hour {
 				v.Problems = true
 			}
 		}
 	}
-	// The tiles mark server errors, a failed refresh and failing photos.
+	var parts []string
+	if snap.LastError.After(snap.Acked) && now.Sub(snap.LastError) < 24*time.Hour {
+		v.Problems = true
+		parts = append(parts, "server errors")
+	}
+	if logged > 0 {
+		parts = append(parts, count(logged)+" in the list of warnings and errors")
+	}
+	v.Unseen = unseen{Text: strings.Join(parts, ", "), Status: "warn", Until: snap.Now.UnixNano()}
+	if v.Problems {
+		v.Unseen.Status = "closed"
+	}
+	// The tiles mark server errors not acknowledged yet, a failed refresh and failing photos.
 	for _, t := range v.Tiles {
 		if t.Status == "warning" || t.Status == "critical" {
 			v.Problems = true
@@ -286,8 +316,11 @@ func (p *Page) tiles(snap monitor.Snapshot, now time.Time, failing int) []tile {
 		{Label: "Page loads", Value: count(pages), Note: "that reached the server (not Cloudflare's copy or offline)"},
 	}
 	errTile := tile{Label: "Server errors", Value: count(errors), Note: "5xx, last 24 h", Status: "good"}
-	if errors > 0 {
+	switch {
+	case errors > 0 && snap.LastError.After(snap.Acked):
 		errTile.Status = "critical"
+	case errors > 0:
+		errTile.Note += ", acknowledged"
 	}
 	tiles = append(tiles, errTile)
 	p95 := "–"
@@ -347,7 +380,7 @@ func (p *Page) runs(snap monitor.Snapshot, page int) runsView {
 	for i := newest; i >= 0 && i > newest-runsPerPage; i-- {
 		r := snap.Runs[i]
 		row := runRow{ID: strconv.FormatInt(r.Start.UnixNano(), 10), Start: r.Start.In(p.Zone).Format("Mon 02.01. 15:04"), Took: duration(r.Took), ETH: "ok", Food2050: r.Food2050,
-			Fetched: r.DetailsFetched, Cached: r.DetailsCached, DFailed: r.DetailsFailed, Status: "good", Manual: r.Manual, Cells: p.cells(r)}
+			Fetched: r.DetailsFetched, Cached: r.DetailsCached, DFailed: r.DetailsFailed, Status: "good", Manual: r.Manual, Photo: r.Photo, Cells: p.cells(r)}
 		if r.ETH != "" {
 			row.ETH = r.ETH
 		} else if !r.Includes(monitor.TargetETH) {

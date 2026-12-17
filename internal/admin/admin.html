@@ -71,6 +71,7 @@
   </ul>
   {{if .Empty}}<p class="notice-line"><span class="status warn">Empty for 3 refreshes in a row</span> <span class="muted">check their URLs: {{range $i, $e := .Empty}}{{if $i}}, {{end}}{{$e}}{{end}}</span></p>{{end}}
   {{if .Failing}}<p class="notice-line"><span class="status closed">Failing</span> <span class="muted">{{range $i, $t := .Failing}}{{if $i}}, {{end}}{{$t.Name}}{{end}}: <a href="#h-fetch">fetch again</a></span></p>{{end}}
+  {{if .Unseen.Text}}<p class="notice-line ack" data-until="{{.Unseen.Until}}"><span class="status {{.Unseen.Status}}">Not acknowledged</span> <span class="muted">{{.Unseen.Text}}</span> <button class="btn" type="button" data-do="ack">Acknowledge</button></p>{{end}}
   <div class="tiles">
     {{- range .Tiles}}
     <div class="tile">
@@ -89,11 +90,11 @@
   {{if .Logs}}
   <div class="scroll">
   <table class="data">
-    <caption>Since the last start, newest first. Alike ones of the same time share a line: click it for each of them. (All of them: <code>docker compose logs mensaplan</code>)</caption>
+    <caption>Since the last start, newest first. Alike ones of the same time share a line: click it for each of them. (Those of the last 30 days are saved in <code>data/logs</code>.)</caption>
     <thead><tr><th scope="col">Time</th><th scope="col">Level</th><th scope="col">Message</th></tr></thead>
     <tbody>
     {{- range .Logs}}
-      <tr><td class="num">{{.Time}}</td><td><span class="status {{.Status}}">{{.Level}}</span></td><td class="wrap">{{if .Entries}}<details class="log-group" data-id="{{.ID}}"><summary>{{.Message}} <strong>{{len .Entries}}×</strong>{{if .Summary}} <span class="muted">{{.Summary}}</span>{{end}}</summary><ul class="mono muted">{{range .Entries}}<li>{{.Time}} {{.Attrs}}</li>{{end}}</ul></details>{{else}}{{.Message}}{{if .Attrs}} <span class="mono muted">{{.Attrs}}</span>{{end}}{{end}}</td></tr>
+      <tr{{if .Acked}} class="acked"{{end}}><td class="num">{{.Time}}</td><td><span class="status {{.Status}}">{{.Level}}</span>{{if .Acked}}<span class="sr-only"> (acknowledged)</span>{{end}}</td><td class="wrap">{{if .Entries}}<details class="log-group" data-id="{{.ID}}"><summary>{{.Message}} <strong>{{len .Entries}}×</strong>{{if .Summary}} <span class="muted">{{.Summary}}</span>{{end}}</summary><ul class="mono muted">{{range .Entries}}<li>{{.Time}} {{.Attrs}}</li>{{end}}</ul></details>{{else}}{{.Message}}{{if .Attrs}} <span class="mono muted">{{.Attrs}}</span>{{end}}{{end}}</td></tr>
     {{- end}}
     </tbody>
   </table>
@@ -113,7 +114,7 @@
     <thead><tr><th scope="col">Started</th><th scope="col" class="num">Took</th><th scope="col">ETH</th><th scope="col" class="num">Pages ok</th><th scope="col" class="num">empty</th><th scope="col" class="num">failed</th><th scope="col" class="num">Details read</th><th scope="col" class="num">cached</th><th scope="col" class="num">failed</th></tr></thead>
     <tbody>
     {{- range .Runs.Rows}}
-      <tr class="run" data-id="{{.ID}}"><td><button type="button" aria-expanded="false"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Start}}</button>{{if .Manual}} <span class="label">manual</span>{{end}}</td><td class="num">{{.Took}}</td><td class="wrap cut">{{.ETH}}{{if .Food2050}}; FOOD2050: {{.Food2050}}{{end}}</td><td class="num">{{.OK}}</td><td class="num">{{.Empty}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Fetched}}</td><td class="num">{{.Cached}}</td><td class="num">{{.DFailed}}</td></tr>
+      <tr class="run" data-id="{{.ID}}"><td><button type="button" aria-expanded="false"><span class="dot {{.Status}}" aria-hidden="true"></span>{{.Start}}</button>{{if .Manual}} <span class="label">manual</span>{{end}}{{if .Photo}} <span class="label" title="Started by itself: a canteen deleted a photo">photo</span>{{end}}</td><td class="num">{{.Took}}</td><td class="wrap cut">{{.ETH}}{{if .Food2050}}; FOOD2050: {{.Food2050}}{{end}}</td><td class="num">{{.OK}}</td><td class="num">{{.Empty}}</td><td class="num">{{.Failed}}</td><td class="num">{{.Fetched}}</td><td class="num">{{.Cached}}</td><td class="num">{{.DFailed}}</td></tr>
       <tr class="run-pages" hidden><td colspan="9"><div class="run-box">
         {{- if .Error}}
         <p class="run-error">{{.Error}}</p>

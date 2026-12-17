@@ -54,7 +54,15 @@ so: for requests with URI path equal to `/`, set *Eligible for cache*, Edge TTL 
 header if present*, and Browser TTL *Respect origin*, so browsers keep asking again.
 
 Logs: `docker compose logs -f`. Caddy writes one line per request, without the visitor's
-address or any request header. Docker keeps at most 30 MB of logs per container.
+address or any request header. Docker keeps at most 30 MB of logs per container, and deletes them
+when an update replaces the container. The warnings and errors of Mensaplan Zürich itself are
+therefore also saved in the `data` volume for 30 days, in a file per day (`logs/2026-12-17.jsonl`,
+one JSON object per line). To copy them out:
+
+```bash
+docker compose cp mensaplan:/data/logs ./logs
+```
+
 To try the production setup locally, start the proxy first with `PUBLIC_BIND_IP=127.0.0.1` and
 `MENSA_DOMAIN=localhost` in its `.env`. Without a `.env` here, Caddy then serves https://localhost
 with a local certificate.

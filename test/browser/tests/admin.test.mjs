@@ -392,6 +392,30 @@ inEachBrowser((t) => {
     }
   });
 
+  test('acknowledging warnings and errors dims them and takes the mark off the server errors', async () => {
+    const s = await launch(t, PHONE);
+    try {
+      await s.page.goto(`${t.site.url}/admin`);
+      const tile = s.page.locator('#live-status .tile', { hasText: 'Server errors' });
+      assert.equal(await tile.locator('.dot.critical').count(), 1);
+      assert.equal(await s.page.locator('#live-logs tr.acked').count(), 0);
+      const line = s.page.locator('#live-status .ack');
+      assert.match(await line.textContent(), /Not acknowledged\s+server errors, \d+ in the list/);
+      assert.equal(await s.page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false, 'wider than the screen');
+      await line.getByRole('button', { name: 'Acknowledge' }).click();
+      await line.waitFor({ state: 'detached' });
+      assert.equal(await tile.locator('.dot.good').count(), 1);
+      assert.match(await tile.textContent(), /acknowledged/);
+      assert.equal(await s.page.locator('#live-logs tbody tr:not(.acked)').count(), 0);
+      // Still so after loading the page again.
+      await s.page.reload();
+      assert.equal(await s.page.locator('#live-status .ack').count(), 0);
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
   test('the admin page follows the theme set on the site', async () => {
     const s = await launch(t, DESKTOP);
     try {

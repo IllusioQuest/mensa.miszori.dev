@@ -137,7 +137,7 @@ type Handler struct {
 	Log         *slog.Logger // optional: gets the reason of each failed download
 	// Gone, if set, is called with a photo's source URL when the source answers 404: the
 	// photo was deleted there, usually because the canteen replaced it. The menus can then
-	// look up the dish's current photo (menu.Store.ForgetPhoto).
+	// look up the dish's current photo (refresh.Refresher.PhotoGone).
 	Gone func(url string)
 	// ASCII, if set, draws a saved photo as ASCII art (see ASCIISuffix): it reads the JPEG at
 	// src, the thumbnail or (large) the large photo, and writes a PNG to dst. It is called once

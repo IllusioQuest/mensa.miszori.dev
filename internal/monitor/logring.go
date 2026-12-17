@@ -12,8 +12,8 @@ import (
 // logs one for every canteen and week, about 60: this holds most of a day of that.
 const keepLogs = 1000
 
-// maxAttrs is how much of a record's attributes is kept, in bytes: an error can quote what
-// someone sent.
+// maxAttrs is how much of a record's attributes, and of its message, is kept, in bytes: an error
+// can quote what someone sent, and the message of a crash lists every function it was in.
 const maxAttrs = 4 << 10
 
 // LogEntry is one kept warning or error.
@@ -39,8 +39,7 @@ func (e LogEntry) Field(key string) string {
 }
 
 // LogRing is an slog.Handler that passes every record on to another handler and keeps the
-// latest warnings and errors in memory, for the admin page. They are not saved: the full log
-// is in `docker compose logs`.
+// latest warnings and errors in memory, for the admin page. LogFiles saves them.
 type LogRing struct {
 	inner slog.Handler
 	attrs string // from WithAttrs, written before each record's own
@@ -72,7 +71,7 @@ func (h *LogRing) Handle(ctx context.Context, r slog.Record) error {
 			fields = append(fields, Field{Key: h.group + a.Key, Value: short(a.Value.Resolve().String())})
 			return true
 		})
-		h.ring.add(LogEntry{Time: r.Time, Level: r.Level, Message: r.Message, Attrs: short(strings.TrimSpace(b.String())), Fields: fields})
+		h.ring.add(LogEntry{Time: r.Time, Level: r.Level, Message: short(r.Message), Attrs: short(strings.TrimSpace(b.String())), Fields: fields})
 	}
 	return h.inner.Handle(ctx, r)
 }

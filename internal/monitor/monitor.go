@@ -43,11 +43,18 @@ const saveEvery = 10 * time.Minute
 
 // fileVersion is the format of monitor.json this code writes. To change it, add a step to
 // migrations and raise fileVersion, as in menu.Store.
-const fileVersion = 1
+const fileVersion = 2
 
 // migrations[v] turns a file of version v into version v+1.
 var migrations = []func(*fileData){
 	0: func(*fileData) {}, // files without a version: the same as version 1
+	1: func(d *fileData) { // LastError wasn't saved: it was in the last minute with an error
+		for _, min := range d.Minutes {
+			if min.Status[4] > 0 {
+				d.LastError = time.Unix(min.At+59, 0)
+			}
+		}
+	},
 }
 
 // Group is the kind of route a request was for.
@@ -117,7 +124,9 @@ type Run struct {
 	// everything: TargetETH and canteens' IDs.
 	Manual bool     `json:"manual,omitempty"`
 	Only   []string `json:"only,omitempty"`
-	ETH    string   `json:"eth,omitempty"` // the error, "" if ETH's menus loaded
+	// Photo: started because a canteen had deleted a photo, to find the one that replaced it.
+	Photo bool   `json:"photo,omitempty"`
+	ETH   string `json:"eth,omitempty"` // the error, "" if ETH's menus loaded
 	// Food2050 is an error of FOOD2050 as a whole ("no menus at all"); errors of single
 	// pages are in Pages.
 	Food2050 string `json:"food2050,omitempty"`
@@ -171,12 +180,18 @@ type fileData struct {
 	Minutes []Minute        `json:"minutes"` // only the used slots, oldest first
 	Days    map[string]*Day `json:"days"`    // by date, YYYY-MM-DD in Zurich
 	Runs    []Run           `json:"runs"`    // oldest first
+	// LastError is when the latest response with status 5xx was sent.
+	LastError time.Time `json:"lastError,omitzero"`
+	// Acked is up to when the operator has acknowledged the warnings and errors.
+	Acked time.Time `json:"acked,omitzero"`
 }
 
 // Monitor collects and keeps the data. Its methods are safe to call from any goroutine.
 type Monitor struct {
 	Log  *slog.Logger // optional: gets errors saving the data
 	Logs *LogRing     // optional: the latest warnings and errors, shown on the admin page
+	// LogFiles, if set, has the saved warnings and errors: Run deletes the old ones.
+	LogFiles *LogFiles
 
 	path string
 	zone *time.Location
@@ -188,6 +203,8 @@ type Monitor struct {
 	runs    []Run
 	started time.Time
 	moved   string
+
+	lastError, acked time.Time // see fileData
 
 	lastCPU float64 // CPU seconds used up to the last sample
 	lastGCs uint32  // garbage collections up to the last sample
@@ -230,6 +247,7 @@ func Open(path string, zone *time.Location) (*Monitor, error) {
 		}
 	}
 	m.runs = data.Runs
+	m.lastError, m.acked = data.LastError, data.Acked
 	m.prune()
 	return m, nil
 }
@@ -284,6 +302,20 @@ func (m *Monitor) observe(g Group, status int, took time.Duration) {
 	}
 	if status >= 500 {
 		d.Errors++
+		m.lastError = now
+	}
+}
+
+// Acknowledge marks the warnings and errors up to and including the time at as seen. They stay in
+// the lists and counts, but the admin page doesn't call for a look because of them any more.
+func (m *Monitor) Acknowledge(at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if now := m.now(); at.After(now) {
+		at = now // what is yet to come can't have been seen
+	}
+	if at.After(m.acked) {
+		m.acked = at
 	}
 }
 
@@ -423,6 +455,11 @@ func (m *Monitor) saveAndLog() {
 	if err := m.Save(); err != nil && m.Log != nil {
 		m.Log.Error("saving monitor data failed", "err", err)
 	}
+	if m.LogFiles != nil {
+		if err := m.LogFiles.Prune(); err != nil && m.Log != nil {
+			m.Log.Error("deleting old log files failed", "err", err)
+		}
+	}
 }
 
 // Save writes the data to its file, by way of a temporary file, so a crash never leaves a
@@ -430,7 +467,7 @@ func (m *Monitor) saveAndLog() {
 func (m *Monitor) Save() error {
 	m.mu.Lock()
 	m.prune()
-	data := fileData{Version: fileVersion, Days: m.days, Runs: m.runs}
+	data := fileData{Version: fileVersion, Days: m.days, Runs: m.runs, LastError: m.lastError, Acked: m.acked}
 	for _, b := range m.ordered() {
 		data.Minutes = append(data.Minutes, b)
 	}
@@ -468,13 +505,16 @@ type Snapshot struct {
 	Minutes []Minute       // the last 7 days, oldest first, without empty minutes
 	Days    map[string]Day // by date
 	Runs    []Run          // oldest first
+
+	LastError time.Time // the latest response with status 5xx
+	Acked     time.Time // up to when warnings and errors are acknowledged
 }
 
 // Snapshot returns a copy of the data.
 func (m *Monitor) Snapshot() Snapshot {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := Snapshot{Now: m.now(), Started: m.started, Minutes: m.ordered(), Days: map[string]Day{}, Runs: append([]Run(nil), m.runs...)}
+	s := Snapshot{Now: m.now(), Started: m.started, Minutes: m.ordered(), Days: map[string]Day{}, Runs: append([]Run(nil), m.runs...), LastError: m.lastError, Acked: m.acked}
 	for date, d := range m.days {
 		c := *d
 		if d.Usage != nil {

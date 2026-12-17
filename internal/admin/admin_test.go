@@ -749,3 +749,91 @@ func TestPercentile(t *testing.T) {
 		t.Errorf("p50 = %v, want 5", v)
 	}
 }
+
+// Acknowledged server errors and log entries no longer make Health red, but new ones do, and so
+// does what fails right now.
+func TestAcknowledge(t *testing.T) {
+	dir := t.TempDir()
+	mon, err := monitor.Open(filepath.Join(dir, "monitor.json"), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := menu.Open(filepath.Join(dir, "menus.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.MarkUpdated("eth", time.Now())
+	store.MarkUpdated("food2050", time.Now())
+	mon.Logs = monitor.NewLogRing(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(mon.Logs)
+	mon.RecordRun(monitor.Run{Start: time.Now()})
+	p := &Page{Monitor: mon, Photos: &photos.Handler{Dir: dir, Lookup: store.PhotoURL}, Store: store, Catalog: &catalog.Catalog{},
+		Zone: time.UTC, StaleAfter: time.Hour, Log: slog.New(slog.DiscardHandler)}
+	fail := func() {
+		mon.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			http.Error(w, "photo unavailable", http.StatusBadGateway)
+		})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/photos/aa.jpg", nil))
+	}
+	ack := func(until string, header ...string) int {
+		r := httptest.NewRequest(http.MethodPost, "/admin/ack", strings.NewReader("target="+until))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if len(header) == 2 {
+			r.Header.Set(header[0], header[1])
+		}
+		w := httptest.NewRecorder()
+		p.ServeHTTP(w, r)
+		return w.Code
+	}
+	errorTile := func(v view) tile {
+		return v.Tiles[slices.IndexFunc(v.Tiles, func(t tile) bool { return t.Label == "Server errors" })]
+	}
+	if v := p.view(1); v.Problems || v.Unseen.Text != "" {
+		t.Fatalf("at first: problems %v, not acknowledged %q", v.Problems, v.Unseen.Text)
+	}
+
+	fail()
+	log.Error("photo download failed", "key", "aa")
+	log.Warn("ETH refresh failed")
+	before := p.view(1)
+	if !before.Problems || before.Unseen.Status != "closed" || before.Unseen.Text != "server errors, 2 in the list of warnings and errors" || errorTile(before).Status != "critical" {
+		t.Errorf("after an error: problems %v, %+v, %+v", before.Problems, before.Unseen, errorTile(before))
+	}
+	until := strconv.FormatInt(before.Unseen.Until, 10)
+	if code := ack(until, "Sec-Fetch-Site", "cross-site"); code != http.StatusForbidden {
+		t.Errorf("from another website: status %d", code)
+	}
+	if code := ack("now"); code != http.StatusBadRequest {
+		t.Errorf("without a time: status %d", code)
+	}
+	if !p.view(1).Problems {
+		t.Error("acknowledged by a refused request")
+	}
+
+	if code := ack(until); code != http.StatusNoContent {
+		t.Errorf("status %d", code)
+	}
+	v := p.view(1)
+	if tile := errorTile(v); v.Problems || v.Unseen.Text != "" || tile.Status != "good" || tile.Value != "1" || !strings.HasSuffix(tile.Note, "acknowledged") {
+		t.Errorf("acknowledged: problems %v, %+v, %+v", v.Problems, v.Unseen, tile)
+	}
+	if len(v.Logs) != 2 || !v.Logs[0].Acked || !v.Logs[1].Acked {
+		t.Errorf("the list: %+v", v.Logs)
+	}
+
+	// A new error since the page was made, also when the old page's button is pressed again.
+	fail()
+	ack(until)
+	if v := p.view(1); !v.Problems || v.Unseen.Text != "server errors" || errorTile(v).Status != "critical" {
+		t.Errorf("a new error: problems %v, %+v", v.Problems, v.Unseen)
+	}
+	// What fails right now can't be acknowledged.
+	ack(strconv.FormatInt(p.view(1).Unseen.Until, 10))
+	if p.view(1).Problems {
+		t.Error("the new error wasn't acknowledged")
+	}
+	mon.RecordRun(monitor.Run{Start: time.Now(), ETH: "timeout"})
+	ack(strconv.FormatInt(time.Now().UnixNano(), 10))
+	if !p.view(1).Problems {
+		t.Error("ETH's menus fail, but Health is green")
+	}
+}

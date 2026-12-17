@@ -74,22 +74,26 @@ func main() {
 		}
 		return
 	}
-	// The latest warnings and errors are also kept in memory, for the admin page.
-	logs := monitor.NewLogRing(slog.NewTextHandler(os.Stderr, nil))
+	zurich, err := time.LoadLocation("Europe/Zurich")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	dataDir := env("DATA_DIR", "./data")
+	// Warnings and errors are also saved, to read them after a restart, and the latest are kept
+	// in memory, for the admin page.
+	console := slog.NewTextHandler(os.Stderr, nil)
+	saved := &monitor.LogFiles{Dir: filepath.Join(dataDir, "logs"), Zone: zurich, Log: slog.New(console)}
+	logs := monitor.NewLogRing(slog.NewMultiHandler(console, saved.Handler()))
 	log := slog.New(logs)
-	if err := run(log, logs); err != nil {
+	if err := run(log, logs, saved, dataDir, zurich); err != nil {
 		log.Error("stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger, logs *monitor.LogRing) error {
+func run(log *slog.Logger, logs *monitor.LogRing, saved *monitor.LogFiles, dataDir string, zurich *time.Location) error {
 	addr := env("ADDR", ":8080")
-	dataDir := env("DATA_DIR", "./data")
-	zurich, err := time.LoadLocation("Europe/Zurich")
-	if err != nil {
-		return err
-	}
 	cat, err := catalog.Load()
 	if err != nil {
 		return err
@@ -106,7 +110,7 @@ func run(log *slog.Logger, logs *monitor.LogRing) error {
 	if err != nil {
 		return err
 	}
-	mon.Log, mon.Logs = log, logs
+	mon.Log, mon.Logs, mon.LogFiles = log, logs, saved
 	if moved := mon.Moved(); moved != "" {
 		log.Error("monitor.json could not be read: moved it aside and started without history", "moved", moved)
 	}
@@ -123,7 +127,6 @@ func run(log *slog.Logger, logs *monitor.LogRing) error {
 		Allowed:     []string{eth.BaseURL + "/images/", food2050.PhotoURL},
 		LogoSources: []string{eth.BaseURL + "/images/"},
 		Log:         log,
-		Gone:        store.ForgetPhoto,
 		Count:       mon.CountPhoto,
 	}
 	// The photos of the hidden Informatiker mode, drawn as ASCII art. Without colour (see
@@ -139,6 +142,7 @@ func run(log *slog.Logger, logs *monitor.LogRing) error {
 		Catalog: cat, Store: store, Zone: zurich, Log: log,
 		ETH: ethClient, Food2050: food2050.New(client), Photos: photoHandler, Monitor: mon,
 	}
+	photoHandler.Gone = refresher.PhotoGone
 	refreshDone := make(chan struct{})
 	go func() {
 		refresher.Run(ctx)
@@ -173,6 +177,8 @@ func run(log *slog.Logger, logs *monitor.LogRing) error {
 		IdleTimeout:       2 * time.Minute,
 		// The site reads no cookies or other large headers; Go's default allows 1 MB.
 		MaxHeaderBytes: 32 << 10,
+		// A request that crashed is logged like any other error, so it is saved too.
+		ErrorLog: slog.NewLogLogger(logs, slog.LevelError),
 	}
 
 	// On Ctrl-C or "docker stop": stop accepting requests, let running ones finish (up to
