@@ -603,7 +603,7 @@ dialog.sheet.question { max-width: 420px; }
 .question-answers .chip { min-width: 84px; padding: 9px 18px; font-size: 0.9rem; }
 
 /* ---------- The Informatiker mode (html[data-mode='informatiker'], see app.js) ---------- */
-/* All of it in monospace, but the formula. */
+/* All of it in monospace. */
 html[data-mode='informatiker'] { --font-sans: var(--font-mono); }
 #set-mode code { font: inherit; }
 /* The search bar is a terminal's command line: a prompt, then a block cursor. */
@@ -621,7 +621,7 @@ html[data-mode='informatiker'] .search-hint { left: calc(14px + 9ch); }
 /* "503 Service Unavailable" is too wide for a phone's line: it breaks, "200 OK · TTL 45 min" not. */
 html[data-mode='informatiker'] .status { white-space: normal; text-align: right; max-width: 21ch; }
 /* The budget's heading is a formula: max over the dishes shown of their price. */
-.formula { font-family: 'Times New Roman', Times, serif; font-size: 1.1em; font-weight: 400; white-space: nowrap; }
+.formula { white-space: nowrap; }
 .formula var { font-style: italic; }
 .formula sub { font-size: 0.72em; vertical-align: -0.45em; line-height: 0; }
 /* Dish names have _ for their spaces, so they break anywhere instead. */

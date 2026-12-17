@@ -236,6 +236,7 @@ var modeTexts = map[string]map[string]map[string]string{
 			"setLanguage":  "Σ*",
 			"setTheme":     "Theme",
 			"setApp":       "npm install mensaplan",
+			"backToday":    "cd ~",
 		},
 		"de": {
 			"brand":        "MENSAPLAN_ZUERICH",
@@ -249,6 +250,7 @@ var modeTexts = map[string]map[string]map[string]string{
 			"setLanguage":  "Σ*",
 			"setTheme":     "Theme",
 			"setApp":       "npm install mensaplan",
+			"backToday":    "cd ~",
 		},
 	},
 }

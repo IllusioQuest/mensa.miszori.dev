@@ -67,6 +67,7 @@ inEachBrowser((t) => {
         assert.ok(names.length > 0 && names.every((name) => !/\s/.test(name) && name.includes('_')), JSON.stringify(names));
         assert.match(await s.page.locator('.status.open').first().innerText(), /^200 OK · TTL (\d+ min|\d+h \d\d)$/);
         assert.equal(await s.page.locator('#when-day').innerText(), zurichToday());
+        assert.equal(await s.page.evaluate(() => document.querySelector('#back-today [data-mode-text="informatiker"]').textContent), 'cd ~');
         assert.match(await s.page.evaluate(() => document.querySelector('.cal-month [data-mode-text="informatiker"]').textContent),
           /^\d{4}-\d{2}( – \d{4}-\d{2})?$/);
         assert.match(await s.page.evaluate(() => getComputedStyle(document.body).fontFamily), /^"JetBrains Mono/);
