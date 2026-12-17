@@ -70,6 +70,7 @@ inEachBrowser((t) => {
         assert.match(await s.page.evaluate(() => document.querySelector('.cal-month [data-mode-text="informatiker"]').textContent),
           /^\d{4}-\d{2}( – \d{4}-\d{2})?$/);
         assert.match(await s.page.evaluate(() => getComputedStyle(document.body).fontFamily), /^"JetBrains Mono/);
+        assert.equal(await s.page.evaluate(() => getComputedStyle(document.querySelector('.search-box'), '::before').content), '"~/mensa>"');
         await s.page.evaluate(() => { document.getElementById('no-results').hidden = false; });
         assert.equal(await s.page.locator('#no-results').innerText(), '404 Not Found');
         await s.page.evaluate(() => { document.getElementById('no-results').hidden = true; });

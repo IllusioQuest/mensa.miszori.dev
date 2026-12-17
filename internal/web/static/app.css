@@ -606,6 +606,15 @@ dialog.sheet.question { max-width: 420px; }
 /* All of it in monospace, but the formula. */
 html[data-mode='informatiker'] { --font-sans: var(--font-mono); }
 #set-mode code { font: inherit; }
+/* The search bar is a terminal's command line: a prompt, then a block cursor. */
+html[data-mode='informatiker'] .search-box::before {
+  content: '~/mensa>'; position: absolute; left: 14px; top: 50%; transform: translateY(-50%); z-index: 1;
+  color: var(--diet-vegan); font-weight: 600; pointer-events: none; /* the green for text */
+}
+html[data-mode='informatiker'] .search {
+  padding-left: calc(14px + 9ch); border-radius: var(--radius-xs); caret-color: var(--diet-vegan); caret-shape: block;
+}
+html[data-mode='informatiker'] .search-hint { left: calc(14px + 9ch); }
 /* "503 Service Unavailable" is too wide for a phone's line: it breaks, "200 OK · TTL 45 min" not. */
 html[data-mode='informatiker'] .status { white-space: normal; text-align: right; max-width: 21ch; }
 /* The budget's heading is a formula: max over the dishes shown of their price. */
