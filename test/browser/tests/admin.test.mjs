@@ -2,10 +2,14 @@
 // and scrolled together.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DESKTOP, PHONE, inEachBrowser, launch } from './helpers.mjs';
+import { DESKTOP, PHONE, food2050Canteens, inEachBrowser, launch } from './helpers.mjs';
 
 const load = '[data-timeline="minutes"]';
 const info = (page) => page.textContent(`${load} .tl-info`);
+// Every menu page on FOOD2050, in the order of the refreshes' cells. In the test site's latest
+// refresh the second one failed (see recordRuns in ../site/main.go).
+const menuPages = food2050Canteens.flatMap((canteen) => canteen.food2050.map(({ meal }) => ({ canteen: canteen.name, meal })));
+const failing = menuPages[1].canteen;
 const pressed = (page) => page.$$eval(`${load} button[data-span]`, (buttons) => buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.dataset.span));
 
 inEachBrowser((t) => {
@@ -230,10 +234,13 @@ inEachBrowser((t) => {
       await s.page.goto(`${t.site.url}/admin`);
       const lines = s.page.locator('#live-logs tbody tr');
       assert.equal(await lines.count(), 2);
-      assert.match(await lines.nth(0).textContent(), /FOOD2050 refresh failed, keeping previous menus 57× 19 canteens, 3 weeks: server misbehaving/);
+      // The test site logs one for each canteen on FOOD2050 and each of three weeks.
+      const canteens = food2050Canteens.length;
+      const line = await lines.nth(0).textContent();
+      assert.ok(line.includes(`FOOD2050 refresh failed, keeping previous menus ${canteens * 3}× ${canteens} canteens, 3 weeks: server misbehaving`), line);
       assert.equal(await s.page.locator('.log-group li').first().isVisible(), false);
       await lines.nth(0).locator('summary').click();
-      assert.equal(await s.page.locator('.log-group li').count(), 57);
+      assert.equal(await s.page.locator('.log-group li').count(), canteens * 3);
       assert.equal(await s.page.locator('.log-group li').first().isVisible(), true);
       assert.deepEqual(s.errors, []);
     } finally {
@@ -295,24 +302,25 @@ inEachBrowser((t) => {
       const failed = s.page.locator('#manage button[data-target="failed"]');
       const row = s.page.locator('#manage tr[data-failed]');
       assert.equal(await row.count(), 1);
-      assert.match(await row.textContent(), /^Untere Mensafailed: 503 Service Unavailable/);
+      assert.ok((await row.textContent()).startsWith(`${failing}failed: 503 Service Unavailable`), await row.textContent());
       assert.equal(await failed.textContent(), 'Fetch all failed (1)');
-      assert.match(await s.page.textContent('#live-status'), /Failing Untere Mensa/);
+      assert.ok((await s.page.textContent('#live-status')).includes(`Failing ${failing}`));
 
       await row.locator('button').click();
       await s.page.waitForFunction(() => [...document.querySelectorAll('#manage button[data-do="refresh"]')].every((b) => b.disabled));
-      await finished('Untere Mensa: ok');
+      await finished(`${failing}: ok`);
       assert.equal(await row.count(), 0);
       assert.equal(await failed.isDisabled(), true, 'nothing is left to fetch again');
       assert.equal(await s.page.locator('#manage tr[data-row] button:disabled').count(), 0);
-      assert.doesNotMatch(await s.page.textContent('#live-status'), /Failing Untere Mensa/);
+      assert.ok(!(await s.page.textContent('#live-status')).includes(`Failing ${failing}`));
       // The history has it as a row of its own, with only that canteen's cells.
       const latest = s.page.locator('#refreshes tr.run').first();
       assert.match(await latest.textContent(), /manual/);
       await latest.click();
       const cells = '#refreshes tr.run-pages:not([hidden]) .cell';
-      assert.deepEqual(await s.page.$$eval(`${cells}.good`, (all) => all.map((c) => c.dataset.name)), ['Untere Mensa · lunch', 'Untere Mensa · dinner']);
-      assert.equal(await s.page.locator(`${cells}.none`).count(), 20);
+      const fetched = menuPages.filter(({ canteen }) => canteen === failing).map(({ canteen, meal }) => `${canteen} · ${meal}`);
+      assert.deepEqual(await s.page.$$eval(`${cells}.good`, (all) => all.map((c) => c.dataset.name)), fetched);
+      assert.equal(await s.page.locator(`${cells}.none`).count(), 1 + menuPages.length - fetched.length); // ETH has a cell too
 
       await s.page.click('#manage button[data-target="all"]');
       await finished('Done: nothing is failing');

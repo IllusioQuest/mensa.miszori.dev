@@ -5,7 +5,7 @@ go 1.27
 require (
 	github.com/TheZoraiz/ascii-image-converter v1.13.1
 	github.com/disintegration/imaging v1.6.2
-	golang.org/x/image v0.48.0
+	golang.org/x/image v0.49.0
 )
 
 require (
@@ -16,5 +16,5 @@ require (
 	github.com/makeworld-the-better-one/dither/v2 v2.2.0 // indirect
 	github.com/nathan-fiscaletti/consolesize-go v0.0.0-20210105204122-a87d9f614b9d // indirect
 	github.com/xo/terminfo v0.0.0-20210125001918-ca9a967f8778 // indirect
-	golang.org/x/sys v0.50.0 // indirect
+	golang.org/x/sys v0.51.0 // indirect
 )

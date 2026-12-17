@@ -5,7 +5,7 @@
 // that matter here (how a request that ran out of time fails, when it stops the offline
 // worker). BROWSERS=chromium or BROWSERS=webkit runs only one of them.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe } from 'node:test';
@@ -21,6 +21,11 @@ const chromePath = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 
 export const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 };
 export const DESKTOP = { viewport: { width: 1440, height: 900 } };
+
+// The canteens on FOOD2050 (the test site has the real list), so that the tests don't count on
+// how many there are, or on their order.
+export const food2050Canteens = JSON.parse(readFileSync(join(repo, 'internal/catalog/canteens.json'), 'utf8'))
+  .canteens.filter((canteen) => canteen.food2050);
 
 // inEachBrowser runs tests(t) once per browser, each in a suite of its own. t has the test site
 // (t.site) and the browser's name (t.engine) once the suite started.
