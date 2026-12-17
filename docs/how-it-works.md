@@ -5,7 +5,7 @@
 Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄──────────── ETH menu API
                                      (Go, one binary) ◄──────────── app.food2050.ch (UZH and other ZFV canteens)
                                             │
-                                            └─ data/menus.json, data/photos/, data/monitor.json
+                                            └─ data/menus.json, data/photos/, data/monitor.json, data/logs/
 ```
 
 1. **Fetching.** On start, on every full hour and whenever a canteen opens for lunch or dinner,
@@ -23,7 +23,9 @@ Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄───�
    instantly as you type or change settings, and animates opening dishes.
 4. **Photos.** The first request for a photo downloads the original once. It saves a 168 px
    thumbnail and an 828 px wide version in `data/photos/`. Photos of dishes that are no longer
-   on any menu are deleted after each refresh.
+   on any menu are deleted after each refresh. When a FOOD2050 canteen has deleted a photo (404),
+   usually to replace it, its menus are fetched again right away to find the new one, once per
+   deleted photo.
 
 | Directory | What |
 |-----------|------|
@@ -34,7 +36,7 @@ Browser ─► proxy ─► Caddy (HTTPS) ─► Mensaplan Zürich ◄───�
 | `internal/food2050/` | Reads FOOD2050 weekly pages and dish pages (prices, photo, nutrition values) by decoding the Next.js data in them. |
 | `internal/refresh/` | Runs both sources on a timer and writes into the store. |
 | `internal/photos/` | Downloads, resizes and caches dish photos. It serves only photos of dishes on the menus. |
-| `internal/monitor/` | Counts requests (by kind of route, status and duration), memory and CPU per minute for 7 days, and daily totals for 90 days, saved in `data/monitor.json`. Keeps the latest warnings and errors in memory. Nothing about visitors. |
+| `internal/monitor/` | Counts requests (by kind of route, status and duration), memory and CPU per minute for 7 days, and daily totals for 90 days, saved in `data/monitor.json`. Keeps the latest warnings and errors in memory, and those of the last 30 days in `data/logs/`. Nothing about visitors. |
 | `internal/stats/` | Receives the anonymous usage reports (`POST /api/stats`) and checks them against the fixed list of fields. |
 | `internal/admin/` | The admin page (`/admin`): the check of the Cloudflare Access token, the page in the site's design, its buttons that fetch menus and photos again (`manage.go`), and its charts (`admin.js`, from `/admin/data.json`), which zoom and scroll. |
 | `internal/web/` | The web server: routes, all texts in English and German, the page template, and `static/` (CSS, JavaScript, fonts). |
@@ -57,7 +59,7 @@ when it doesn't contain `"stale": []` (or `"empty": []`).
 `/admin` is the operator's page, behind a login (see [Admin page](deploying.md#admin-page)): the server's
 load (requests, server errors, page time, memory and CPU over 24 hours or 7 days), the refreshes
 of the last 7 days with every menu page's result, photos whose download fails and why, totals per day for
-90 days, the anonymous usage statistics (with the browsers of yesterday, of this week and on average per weekday), and the latest warnings and errors. The page updates itself every minute. Under *Manage*, buttons fetch the menus of one canteen,
+90 days, the anonymous usage statistics (with the browsers of yesterday, of this week and on average per weekday), and the latest warnings and errors. *Acknowledge* marks those up to now as seen: *Health* is then green again, unless something fails right now or a new error comes. The page updates itself every minute. Under *Manage*, buttons fetch the menus of one canteen,
 all that failed or everything again at once, and photos whose download failed (one refresh at
 a time, and only so many in a row). With `STATS=on`,
 `POST /api/stats` receives the page's daily usage report.

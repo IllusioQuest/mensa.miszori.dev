@@ -8,7 +8,9 @@
 // but has no menus at all for three weeks counts as failed too: that happens when its API or
 // website changed, not because every canteen closed.
 //
-// The admin page can also start a refresh, of everything or only of some canteens (Fetch).
+// The admin page can also start a refresh, of everything or only of some canteens (Fetch). And
+// when a FOOD2050 canteen deletes a photo, usually to replace it, its menus are fetched again
+// right away (PhotoGone).
 package refresh
 
 import (
@@ -16,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -57,6 +60,11 @@ type Refresher struct {
 	asked   chan []string // a refresh asked for by Fetch, for Run; see requests
 	waiting bool          // asked holds one
 	running bool
+	// Photos deleted at their source, by URL: each has its canteens fetched again once, however
+	// often it is asked for. They are forgotten when they are on no menu any more.
+	gone    map[string]bool
+	refetch map[string]bool // the canteens to fetch again for them
+	wake    chan struct{}   // tells Run that refetch has some; see wakes
 }
 
 // ErrBusy is Fetch's answer while a refresh is running.
@@ -100,13 +108,66 @@ func (r *Refresher) requests() chan []string {
 	return r.asked
 }
 
+// PhotoGone is told that a photo was deleted at its source (photos.Handler.Gone). It has Run
+// fetch the photo's canteens on FOOD2050 again, after the refresh running now if there is one:
+// the canteen usually replaced the photo, and the dish would otherwise stay without one until
+// the next refresh. A canteen's page that goes on naming the deleted photo doesn't start
+// another: from then on, only the refreshes on the timer look for a new one.
+func (r *Refresher) PhotoGone(url string) {
+	r.Store.ForgetPhoto(url)
+	var canteens []string
+	for _, id := range r.Store.CanteensWithPhoto(url) {
+		if slices.ContainsFunc(r.Catalog.Canteens, func(c catalog.Canteen) bool { return c.ID == id && len(c.Food2050) > 0 }) {
+			canteens = append(canteens, id)
+		}
+	}
+	if len(canteens) == 0 {
+		return
+	}
+	wake := r.wakes()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.gone[url] {
+		return
+	}
+	if r.gone == nil {
+		r.gone, r.refetch = map[string]bool{}, map[string]bool{}
+	}
+	r.gone[url] = true
+	for _, id := range canteens {
+		r.refetch[id] = true
+	}
+	select {
+	case wake <- struct{}{}:
+	default: // Run has been told already
+	}
+	r.Log.Info("photo deleted at its source, fetching its menus again", "canteens", canteens, "url", url)
+}
+
+// wakes returns the channel PhotoGone wakes Run through.
+func (r *Refresher) wakes() chan struct{} {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.wake == nil {
+		r.wake = make(chan struct{}, 1)
+	}
+	return r.wake
+}
+
+// toRefetch lists the canteens PhotoGone wants fetched again.
+func (r *Refresher) toRefetch() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Sorted(maps.Keys(r.refetch))
+}
+
 // emptyAfter is how many refreshes in a row a FOOD2050 page must load without dishes before
 // /healthz lists it as empty (one to three hours). FOOD2050 sometimes answers with empty weeks
 // for a few minutes (seen around midnight), which shouldn't set off an alarm.
 const emptyAfter = 3
 
 // Run refreshes once, then on every full hour and at every opening time in today's menus, and
-// when Fetch asks for it, until ctx is cancelled.
+// when Fetch or PhotoGone asks for it, until ctx is cancelled.
 func (r *Refresher) Run(ctx context.Context) {
 	for {
 		r.Once(ctx)
@@ -120,6 +181,11 @@ func (r *Refresher) Run(ctx context.Context) {
 				return
 			case only := <-r.requests():
 				r.refresh(ctx, monitor.Run{Manual: true, Only: only})
+			case <-r.wakes():
+				// None are left if another refresh has fetched them since.
+				if only := r.toRefetch(); len(only) > 0 {
+					r.refresh(ctx, monitor.Run{Photo: true, Only: only})
+				}
 			case <-timer.C:
 				due = true
 			}
@@ -162,6 +228,7 @@ func (r *Refresher) refresh(ctx context.Context, run monitor.Run) {
 	if run.Manual {
 		r.waiting = false
 	}
+	maps.DeleteFunc(r.refetch, func(canteen string, _ bool) bool { return run.Includes(canteen) })
 	r.mu.Unlock()
 	defer func() {
 		r.mu.Lock()
@@ -186,6 +253,12 @@ func (r *Refresher) refresh(ctx context.Context, run monitor.Run) {
 	r.refreshFood2050(ctx, monday)
 
 	r.Store.Prune(today.AddDate(0, 0, -1).Format(time.DateOnly))
+	r.mu.Lock()
+	maps.DeleteFunc(r.gone, func(url string, _ bool) bool {
+		_, onMenu := r.Store.PhotoURL(menu.PhotoKey(url))
+		return !onMenu
+	})
+	r.mu.Unlock()
 	if err := r.Store.Save(); err != nil {
 		r.Log.Error("saving menus failed", "err", err)
 	}
@@ -196,7 +269,7 @@ func (r *Refresher) refresh(ctx context.Context, run monitor.Run) {
 			r.Log.Info("pruned photos of past dishes", "files", removed)
 		}
 	}
-	r.Log.Info("refresh done", "manual", run.Manual, "only", run.Only, "took", time.Since(started).Round(time.Millisecond), "days", len(r.Store.Dates()))
+	r.Log.Info("refresh done", "manual", run.Manual, "photo", run.Photo, "only", run.Only, "took", time.Since(started).Round(time.Millisecond), "days", len(r.Store.Dates()))
 	// A refresh cut short by shutting down would only show failures that aren't real.
 	if r.Monitor != nil && ctx.Err() == nil {
 		run := r.run
@@ -298,8 +371,8 @@ func (r *Refresher) refreshFood2050(ctx context.Context, monday time.Time) {
 	}
 	// Empty pages are logged at once, and listed by /healthz once they have been empty for
 	// emptyAfter refreshes in a row. A page with dishes starts counting again; one whose canteen
-	// failed to load keeps its count. Refreshes started by hand don't count: several in a few
-	// minutes say nothing about the hours emptyAfter stands for.
+	// failed to load keeps its count. Only the refreshes on the timer count: several in a few
+	// minutes, by hand or for deleted photos, say nothing about the hours emptyAfter stands for.
 	if r.emptyRuns == nil {
 		r.emptyRuns = map[string]int{}
 	}
@@ -307,7 +380,7 @@ func (r *Refresher) refreshFood2050(ctx context.Context, monday time.Time) {
 	for _, p := range empty {
 		key := p.canteen + "/" + p.meal
 		isEmpty[key] = true
-		if !r.run.Manual {
+		if !r.run.Manual && !r.run.Photo {
 			r.emptyRuns[key]++
 		}
 		r.Log.Warn("FOOD2050 canteen has no dishes, check its URL", "canteen", p.canteen, "meal", p.meal, "weeks", weeks, "refreshes", r.emptyRuns[key], "url", p.url)

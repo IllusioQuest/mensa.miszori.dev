@@ -129,7 +129,7 @@ type Handler struct {
 	Log         *slog.Logger // optional: gets the reason of each failed download
 	// Gone, if set, is called with a photo's source URL when the source answers 404: the
 	// photo was deleted there, usually because the canteen replaced it. The menus can then
-	// look up the dish's current photo (menu.Store.ForgetPhoto).
+	// look up the dish's current photo (refresh.Refresher.PhotoGone).
 	Gone func(url string)
 	// Count, if set, is called once for every download with its outcome: "downloaded",
 	// "gone" (404), "logo" (a placeholder, not a photo) or "failed" (see monitor.CountPhoto).

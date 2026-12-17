@@ -100,6 +100,7 @@ kbd { padding: 0 4px; border: 1px solid var(--border); border-radius: var(--radi
 .sources { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 24px; font-size: 0.85rem; margin-bottom: 8px; }
 .sources .status { font-size: 0.85rem; color: var(--text); }
 .notice-line { font-size: 0.85rem; overflow-wrap: anywhere; }
+.notice-line .btn { margin-left: 8px; }
 
 /* Headline numbers */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 16px 0 8px; }
@@ -185,6 +186,7 @@ tbody td, tbody th { border-top: 1px solid var(--line); }
    .cut ends in "...". */
 td.wrap { width: 100%; max-width: 0; min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
 td.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+tr.acked { opacity: 0.6; } /* a warning or error that was acknowledged */
 /* Several warnings on one line (logs.go): a click lists them, in a box of its own that scrolls. */
 .log-group summary { cursor: pointer; }
 .log-group ul { list-style: none; max-height: 320px; overflow-y: auto; margin-top: 8px; padding-left: 12px; border-left: 2px solid var(--line); }

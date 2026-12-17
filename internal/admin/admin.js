@@ -1116,6 +1116,27 @@ function manage() {
   return watch;
 }
 
+// acknowledge makes the button under Status work: the warnings and errors up to when the page was
+// made count as seen, so Health turns green unless something fails right now. note is the line at
+// the top that says when something went wrong.
+function acknowledge(note) {
+  document.getElementById('live-status').addEventListener('click', async (e) => {
+    const button = e.target.closest('button[data-do="ack"]');
+    if (!button || button.disabled) return;
+    button.disabled = true;
+    try {
+      const target = button.closest('[data-until]').dataset.until;
+      const response = await fetch('/admin/ack', { method: 'POST', body: new URLSearchParams({ target }), credentials: 'same-origin' });
+      if (!response.ok) throw new Error(response.status);
+      await update();
+      note.textContent = '';
+    } catch {
+      button.disabled = false;
+      note.textContent = 'Not acknowledged, as the server did not answer: reload the page';
+    }
+  });
+}
+
 document.addEventListener('DOMContentLoaded', () => {
   for (const selector of LIVE) written.set(selector, document.querySelector(selector).innerHTML);
   const loaded = performance.getEntriesByType('navigation')[0]?.responseStart;
@@ -1129,6 +1150,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const average = new WeekdayChart(document.getElementById('weekday-average'), WEEKDAY_CHARTS.average);
   const week = new WeekdayChart(document.getElementById('this-week'), WEEKDAY_CHARTS.week);
   const note = document.querySelector('.live-note');
+  acknowledge(note);
 
   async function loadCharts() {
     const response = await fetch('/admin/data.json', { cache: 'no-store', credentials: 'same-origin' });

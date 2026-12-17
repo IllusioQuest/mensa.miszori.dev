@@ -20,6 +20,8 @@ type logRow struct {
 	Attrs                string // of a single one
 	Summary              string // of several: what they were about, and why
 	Entries              []logLine
+	Acked                bool // all of them are acknowledged
+	latest               time.Time
 }
 
 type logLine struct{ Time, Attrs string }
@@ -45,7 +47,7 @@ func (p *Page) logRows(entries []monitor.LogEntry, now time.Time) []logRow {
 	}
 	var rows []logRow
 	for _, g := range groups {
-		row := logRow{ID: strconv.FormatInt(g[len(g)-1].Time.UnixNano(), 10), Time: when(g[0].Time.In(p.Zone), now), Level: g[0].Level.String(), Message: g[0].Message, Status: "warning"}
+		row := logRow{ID: strconv.FormatInt(g[len(g)-1].Time.UnixNano(), 10), Time: when(g[0].Time.In(p.Zone), now), Level: g[0].Level.String(), Message: g[0].Message, Status: "warning", latest: g[0].Time}
 		if g[0].Level >= slog.LevelError {
 			row.Status = "critical"
 		}

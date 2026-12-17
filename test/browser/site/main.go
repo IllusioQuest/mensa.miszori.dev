@@ -131,6 +131,10 @@ func main() {
 	logProblems(slog.New(mon.Logs), cat)
 	// One usage report today, for the admin page's table: in English, nothing starred.
 	mon.CountUsage(map[string]string{"app": "no", "lang": "en", "theme": "system", "stars": "0", "favourites": "0"})
+	// A server error, for Acknowledge on the admin page.
+	mon.Middleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "photo unavailable", http.StatusBadGateway)
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/photos/aa.jpg", nil))
 	t := &controls{store: store, catalog: cat, photoSource: source.URL}
 	site.Stats = &stats.Handler{Count: t.countStats}
 	site.Admin = &admin.Page{

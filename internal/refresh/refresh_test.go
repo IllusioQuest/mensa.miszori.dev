@@ -5,14 +5,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"mensaplan/internal/catalog"
@@ -20,6 +25,7 @@ import (
 	"mensaplan/internal/food2050"
 	"mensaplan/internal/menu"
 	"mensaplan/internal/monitor"
+	"mensaplan/internal/photos"
 )
 
 func TestNext(t *testing.T) {
@@ -430,4 +436,191 @@ func TestFetch(t *testing.T) {
 	if by := runs[1]; !by.Manual || len(by.Pages) != 1 || by.Pages[0].Canteen != "b" || by.ETH == "" {
 		t.Errorf("the one asked for: %+v", by)
 	}
+}
+
+// fakeSite is FOOD2050 with canteen a, whose dishes all show the photo named photo, and canteen
+// b without menus; and the photos' host, where only the photos in exist are. Each answer takes
+// a second.
+type fakeSite struct {
+	week, empty, detail []byte // detail shows oldPhoto
+
+	mu     sync.Mutex
+	photo  string
+	exist  map[string]bool
+	weekly map[string]int // requests for each canteen's menu page
+}
+
+const oldPhoto = "https://storage.googleapis.com/dish-images-prod/old"
+
+func (f *fakeSite) RoundTrip(r *http.Request) (*http.Response, error) {
+	time.Sleep(time.Second)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	status, body := http.StatusOK, []byte(nil)
+	switch path := r.URL.Path; {
+	case path == "/a":
+		f.weekly[path]++
+		body = f.week
+	case path == "/b":
+		f.weekly[path]++
+		body = f.empty
+	case r.URL.Host == "storage.googleapis.com":
+		if !f.exist[r.URL.String()] {
+			status = http.StatusNotFound
+			break
+		}
+		var b bytes.Buffer
+		_ = jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 600, 400)), nil)
+		body = b.Bytes()
+	default:
+		body = bytes.ReplaceAll(f.detail, []byte(oldPhoto), []byte(f.photo))
+	}
+	return &http.Response{StatusCode: status, Status: fmt.Sprint(status, " ", http.StatusText(status)), Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
+}
+
+// set changes the photo that a's dishes show, and which photos exist.
+func (f *fakeSite) set(photo string, exist ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.photo, f.exist = photo, map[string]bool{}
+	for _, url := range exist {
+		f.exist[url] = true
+	}
+}
+
+func (f *fakeSite) asked(path string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.weekly[path]
+}
+
+// A photo its canteen has deleted has that canteen's menus fetched again at once, so the dish
+// gets its new photo without waiting for the next refresh. A menu that goes on naming a deleted
+// photo doesn't have it fetched again and again.
+func TestPhotoGone(t *testing.T) {
+	read := func(name string) []byte {
+		b, err := os.ReadFile(filepath.Join("..", "food2050", "testdata", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	withPhoto := read("detail-with-photo-2026-10.html")
+	original := regexp.MustCompile(`https://storage\.googleapis\.com/dish-images-prod/[^"\\]+`).Find(withPhoto)
+	if original == nil {
+		t.Fatal("the dish page has no photo")
+	}
+	const newPhoto, newerPhoto = "https://storage.googleapis.com/dish-images-prod/new", "https://storage.googleapis.com/dish-images-prod/newer"
+
+	synctest.Test(t, func(t *testing.T) {
+		site := &fakeSite{week: read("week-2026-10.html"), empty: read("week-empty-2026-12.html"),
+			detail: bytes.ReplaceAll(withPhoto, original, []byte(oldPhoto)), weekly: map[string]int{}}
+		site.set(oldPhoto, oldPhoto)
+		r := newTestRefresher(t, nil)
+		client := &http.Client{Transport: site}
+		r.Food2050 = food2050.New(client)
+		r.Catalog.Canteens = r.Catalog.Canteens[:2] // a and b
+		r.Photos = &photos.Handler{Dir: t.TempDir(), Lookup: r.Store.PhotoURL, HTTP: client, Allowed: []string{food2050.PhotoURL}, Gone: r.PhotoGone}
+		photoStatus := func(url string) int {
+			req := httptest.NewRequest(http.MethodGet, "/photos/x.jpg", nil)
+			req.SetPathValue("file", menu.PhotoKey(url)+".jpg")
+			w := httptest.NewRecorder()
+			r.Photos.ServeHTTP(w, req)
+			return w.Code
+		}
+		shown := func() string { return r.Store.On("2026-10-26")["a"].Lunch.Dishes[0].Photo }
+
+		// A quarter past ten: the next refresh on the timer is at 11.
+		time.Sleep(time.Until(time.Date(2026, 10, 26, 10, 15, 0, 0, r.Zone)))
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan struct{})
+		go func() { r.Run(ctx); close(done) }()
+		settle := func() { time.Sleep(3 * time.Minute) }
+		settle()
+		if got := shown(); got != oldPhoto {
+			t.Fatalf("the dish shows %q at first", got)
+		}
+		a, b, runs := site.asked("/a"), site.asked("/b"), len(r.Monitor.Snapshot().Runs)
+
+		// The canteen replaces the photo.
+		site.set(newPhoto, newPhoto)
+		if code := photoStatus(oldPhoto); code != http.StatusBadGateway {
+			t.Errorf("the deleted photo: status %d", code)
+		}
+		settle()
+		if got := shown(); got != newPhoto {
+			t.Errorf("after the photo was replaced, the dish shows %q", got)
+		}
+		if code := photoStatus(newPhoto); code != http.StatusOK {
+			t.Errorf("the new photo: status %d", code)
+		}
+		if site.asked("/a") == a || site.asked("/b") != b {
+			t.Errorf("fetched a %d times and b %d times again, want only a", site.asked("/a")-a, site.asked("/b")-b)
+		}
+		history := r.Monitor.Snapshot().Runs
+		if len(history) != runs+1 {
+			t.Fatalf("%d refreshes, want one more than %d", len(history), runs)
+		}
+		if run := history[runs]; !run.Photo || run.Manual || fmt.Sprint(run.Only) != "[a]" {
+			t.Errorf("the refresh for the photo: %+v", run)
+		}
+
+		// The next one is deleted too, but the menu goes on naming it: one more try, not one for
+		// every download that fails.
+		site.set(newerPhoto)
+		r.Store.ForgetPhoto(newPhoto)
+		if err := r.Fetch([]string{"a"}); err != nil {
+			t.Fatal(err)
+		}
+		settle()
+		a = site.asked("/a")
+		photoStatus(newerPhoto)
+		settle()
+		once := site.asked("/a") - a
+		if once == 0 {
+			t.Error("the second deleted photo didn't have the menus fetched again")
+		}
+		for range 3 {
+			time.Sleep(5 * time.Minute) // until the photo handler tries again
+			photoStatus(newerPhoto)
+		}
+		settle()
+		if again := site.asked("/a") - a; again != once {
+			t.Errorf("a menu that still names a deleted photo: %d requests, want %d", again, once)
+		}
+		if now := time.Now().In(r.Zone); now.Hour() != 10 {
+			t.Fatalf("the test ran into the refresh at 11: it is %s", now.Format(time.TimeOnly))
+		}
+
+		// While a refresh runs, the next one waits for it.
+		site.set(newPhoto, newPhoto)
+		r.Store.Replace("a", "2026-10-26", "2026-10-26", map[string]menu.Day{"2026-10-26": {Lunch: menu.Meal{Dishes: []menu.Dish{{Name: menu.Same("Soup"), Photo: oldPhoto + "-2"}}}}})
+		if err := r.Fetch([]string{"b"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(500 * time.Millisecond)
+		if !r.Busy() {
+			t.Fatal("no refresh is running")
+		}
+		runs = len(r.Monitor.Snapshot().Runs)
+		r.PhotoGone(oldPhoto + "-2")
+		settle()
+		if history := r.Monitor.Snapshot().Runs; len(history) != runs+2 || !history[runs+1].Photo {
+			t.Errorf("%d refreshes after a photo was deleted during one, want %d", len(history), runs+2)
+		}
+		// Photos on no menu any more are forgotten.
+		if len(r.gone) != 0 {
+			t.Errorf("still remembered: %v", r.gone)
+		}
+
+		// A photo on no menu, or of a canteen that isn't on FOOD2050, starts nothing.
+		r.Store.Replace("only-eth", "2026-10-26", "2026-10-26", map[string]menu.Day{"2026-10-26": {Lunch: menu.Meal{Dishes: []menu.Dish{{Name: menu.Same("Soup"), Photo: "https://eth.example/images/1"}}}}})
+		r.PhotoGone("https://eth.example/images/1")
+		r.PhotoGone("https://storage.googleapis.com/dish-images-prod/unknown")
+		if list := r.toRefetch(); len(list) != 0 {
+			t.Errorf("to fetch again: %v", list)
+		}
+		cancel()
+		<-done
+	})
 }

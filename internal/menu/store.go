@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,7 +53,8 @@ type Detail struct {
 	// shows a different dish at the same address. Empty in entries cached before this field.
 	Dish string `json:"dish,omitempty"`
 	// Recheck means the photo was deleted at its source (see ForgetPhoto): the page is read
-	// again on the next refresh, which usually finds the photo that replaced it.
+	// again on the next refresh, which usually finds the photo that replaced it. That refresh
+	// starts right away (refresh.Refresher.PhotoGone).
 	Recheck bool `json:"recheck,omitempty"`
 }
 
@@ -223,6 +225,23 @@ func (s *Store) ForgetPhoto(url string) {
 			s.data.Details[page] = d
 		}
 	}
+}
+
+// CanteensWithPhoto returns the ids of the canteens with a dish that has this photo, by its
+// source URL, sorted.
+func (s *Store) CanteensWithPhoto(url string) []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	has := func(d Dish) bool { return d.Photo == url }
+	found := map[string]bool{}
+	for _, canteens := range s.data.Days {
+		for canteen, day := range canteens {
+			if slices.ContainsFunc(day.Lunch.Dishes, has) || slices.ContainsFunc(day.Dinner.Dishes, has) {
+				found[canteen] = true
+			}
+		}
+	}
+	return slices.Sorted(maps.Keys(found))
 }
 
 // On returns every canteen's menu for one date. It returns a copy: a refresh may change the

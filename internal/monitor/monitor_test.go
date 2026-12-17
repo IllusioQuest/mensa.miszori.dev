@@ -218,3 +218,30 @@ func TestLogRing(t *testing.T) {
 		t.Errorf("%d entries kept, want %d", n, keepLogs)
 	}
 }
+
+// What was acknowledged, and when the latest server error was, outlast a restart. A file from
+// before they were saved has the error's minute.
+func TestAcknowledge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "monitor.json")
+	now := time.Date(2026, 12, 17, 11, 55, 20, 0, zurich)
+	m := open(t, path, &now)
+	m.observe(GroupPhotos, 502, time.Millisecond)
+	failed := now
+	now = now.Add(time.Second)
+	m.Acknowledge(now.Add(time.Hour)) // the future can't be acknowledged
+	m.Acknowledge(now.Add(-time.Hour))
+	if err := m.Save(); err != nil {
+		t.Fatal(err)
+	}
+	if s := open(t, path, &now).Snapshot(); !s.LastError.Equal(failed) || !s.Acked.Equal(now) {
+		t.Errorf("after a restart: last error %v, acknowledged %v; want %v, %v", s.LastError, s.Acked, failed, now)
+	}
+
+	old := `{"version":1,"minutes":[{"t":1797504900,"r":[0,0,1,0,0,0,0,0],"s":[0,0,0,0,1]},{"t":1797504960,"r":[1,0,0,0,0,0,0,0],"s":[0,1,0,0,0]}]}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if s := open(t, path, &now).Snapshot(); s.LastError.Unix() != 1797504959 || !s.Acked.IsZero() {
+		t.Errorf("a file of version 1: last error %v, acknowledged %v", s.LastError, s.Acked)
+	}
+}

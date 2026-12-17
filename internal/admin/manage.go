@@ -11,9 +11,10 @@ import (
 	"mensaplan/internal/monitor"
 )
 
-// This file is the page's third part, Manage: buttons that fetch menus and photos again now
-// instead of at the next refresh. They POST to /admin/refresh and /admin/photos, which start
-// the work and answer at once; admin.js then asks /admin/manage.json until it is done.
+// This file is what the page's buttons do. Most are in its third part, Manage: buttons that
+// fetch menus and photos again now instead of at the next refresh. They POST to /admin/refresh and /admin/photos, which start
+// the work and answer at once; admin.js then asks /admin/manage.json until it is done. The one
+// under Status acknowledges the warnings and errors (/admin/ack).
 
 // Fetcher starts refreshes of the menus (refresh.Refresher).
 type Fetcher interface {
@@ -110,9 +111,23 @@ func (p *Page) act(w http.ResponseWriter, r *http.Request) {
 		p.startRefresh(w, r.FormValue("target"))
 	case "/admin/photos":
 		p.retryPhotos(w, r.FormValue("target"))
+	case "/admin/ack":
+		p.acknowledge(w, r.FormValue("target"))
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// acknowledge marks the warnings and errors up to the given time (Unix nanoseconds) as seen: when
+// the page that the button is on was made, so what happened since still calls for a look.
+func (p *Page) acknowledge(w http.ResponseWriter, until string) {
+	at, err := strconv.ParseInt(until, 10, 64)
+	if err != nil {
+		http.Error(w, "no such time", http.StatusBadRequest)
+		return
+	}
+	p.Monitor.Acknowledge(time.Unix(0, at))
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // startRefresh fetches one target, "failed" (all whose latest fetch failed) or "all".
