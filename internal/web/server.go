@@ -317,7 +317,9 @@ func (s *Server) buildPage(lang, requested, meal string, now time.Time) pageData
 		p.Meal = "lunch"
 	}
 
-	updated := ""
+	// When the menus were last refreshed, and the same in Unix time for the Informatiker
+	// mode (null for never).
+	updated, unix := "", "null"
 	if times := s.Store.Updated(); len(times) > 0 {
 		var latest time.Time
 		for _, u := range times {
@@ -326,12 +328,13 @@ func (s *Server) buildPage(lang, requested, meal string, now time.Time) pageData
 			}
 		}
 		updated = latest.In(s.Zone).Format("02.01.2006 15:04")
+		unix = strconv.FormatInt(latest.Unix(), 10)
 	}
 	p.Footer = tr("footer")
 	if updated == "" {
-		p.Updated = both(translate("en", "updated", texts["en"]["never"]), translate("de", "updated", texts["de"]["never"]))
+		p.Updated = trEach("updated", func(lang string) []any { return []any{texts[lang]["never"], unix} })
 	} else {
-		p.Updated = tr("updated", updated)
+		p.Updated = tr("updated", updated, unix)
 	}
 
 	// {"en": {...}, "de": {...}, "modes": {"informatiker": {"en": {...}, "de": {...}}}}

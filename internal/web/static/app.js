@@ -85,6 +85,9 @@
   // anything is drawn. '' is the page without a mode.
   const MODES = ['informatiker'];
   const mode = () => (MODES.includes(settings.mode) ? settings.mode : '');
+  // The Informatiker mode writes umlauts as ae, oe and ue (see nerdText).
+  const UMLAUTS = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue' };
+  const asciiUmlauts = (s) => s.replace(/[äöüÄÖÜ]/g, (c) => UMLAUTS[c]);
 
   // ---------- texts in both languages ----------
   //
@@ -152,8 +155,11 @@
     return isToday && hasDinner && zurichClock() >= '15:00' ? 'dinner' : 'lunch';
   }
 
-  // Lowercase and without accents, so "creme" finds "Crème".
-  const fold = (s) => s.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+  // Lowercase and without accents, so "creme" finds "Crème". In the Informatiker mode, which
+  // writes ae for ä and _ between the words of a dish's name (see nerdText), "kürbis suppe" and
+  // "Kuerbis_Suppe" are the same, whether the page's text was rewritten yet or not.
+  const fold = (s) => (mode() ? asciiUmlauts(s).replaceAll('_', ' ') : s)
+    .normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
   // What the search looks in: each dish's name and description, in both languages. Built here
   // from the page's text rather than sent by the server a second time.
@@ -455,7 +461,9 @@
     group.querySelectorAll('button').forEach((row) => row.remove());
     for (const name of settings.star) {
       const row = Object.assign(document.createElement('button'), { className: 'choice', type: 'button', value: name });
-      row.append(name, Object.assign(document.createElement('span'), { className: 'remove-mark', textContent: '✕' }));
+      const label = Object.assign(document.createElement('span'), { textContent: name });
+      label.dataset.dishName = ''; // see nerdText
+      row.append(label, Object.assign(document.createElement('span'), { className: 'remove-mark', textContent: '✕' }));
       group.append(row);
     }
     group.querySelector('[data-none]').hidden = settings.star.length > 0;
@@ -1796,12 +1804,17 @@
   }
 
   // setMode turns a mode on, or with '' off, and saves it. The texts change at once (see
-  // setText), the photos as their drawings arrive. Nothing calls it yet: the easter egg that
-  // turns the Informatiker mode on is still to come.
+  // setText and nerdText), the photos as their drawings arrive. Turning it off loads the page
+  // again, the simplest way to have every text back as it was.
   function setMode(next) {
+    const was = mode();
     if (MODES.includes(next)) settings.mode = next;
     else delete settings.mode;
     saveSettings();
+    if (was && !mode()) {
+      location.reload();
+      return;
+    }
     if (mode()) root.dataset.mode = mode();
     else delete root.dataset.mode;
     showLanguage();
@@ -1810,7 +1823,69 @@
     labelSelects();
     fitControls();
     showPhotos();
+    if (mode() === 'informatiker') nerdText();
   }
+
+  // In the Informatiker mode, every text on the page has ae, oe and ue for its umlauts, and the
+  // names of dishes (.name-text, and [data-dish-name] in the settings) _ for their spaces. The
+  // texts are rewritten where they are, and so are those added or changed later, as they come
+  // (a new day, the open label every minute).
+  function nerdNode(node) {
+    const parent = node.parentElement;
+    if (!parent || parent.closest('script, style')) return;
+    let text = asciiUmlauts(node.data);
+    if (parent.closest('.name-text, [data-dish-name]')) text = text.replace(/\s+/g, '_');
+    if (text !== node.data) node.data = text; // a change seen again below changes nothing
+  }
+  function nerdTree(el) {
+    if (el.nodeType === Node.TEXT_NODE) {
+      nerdNode(el);
+      return;
+    }
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) nerdNode(walker.currentNode);
+  }
+  let nerdObserver = null;
+  function nerdText() {
+    if (nerdObserver) return;
+    nerdTree(document.body);
+    nerdObserver = new MutationObserver((records) => {
+      for (const record of records) {
+        if (record.type === 'characterData') nerdNode(record.target);
+        else for (const node of record.addedNodes) nerdTree(node);
+      }
+    });
+    nerdObserver.observe(document.body, { subtree: true, childList: true, characterData: true });
+  }
+
+  // The way in: three taps (or clicks) in a row on the label of a canteen open now ("Open ·
+  // 42 min") ask whether the visitor studies computer science; "Yes" turns the mode on.
+  const question = document.getElementById('cs-question');
+  const TAPS = 3;
+  const TAP_GAP = 500; // ms at most between two taps
+  let taps = { label: null, count: 0, at: 0 };
+  grid.addEventListener('pointerup', (e) => {
+    if (e.button !== 0 || mode()) return;
+    const label = e.target.closest('.status.open');
+    if (!label || !isToday) return;
+    const now = e.timeStamp;
+    taps = taps.label === label && now - taps.at < TAP_GAP
+      ? { label, count: taps.count + 1, at: now }
+      : { label, count: 1, at: now };
+    if (taps.count < TAPS) return;
+    taps = { label: null, count: 0, at: 0 };
+    window.getSelection()?.removeAllRanges(); // a triple click selects the line
+    askInformatiker();
+  });
+  function askInformatiker() {
+    openSheet(question);
+  }
+  closesSheet(question, document.getElementById('cs-no'));
+  swipeCloses(question);
+  document.getElementById('cs-yes').addEventListener('click', async () => {
+    await closeSheet(question);
+    setMode('informatiker');
+  });
   // Photos that already failed before this script ran.
   for (const img of document.querySelectorAll('.thumb')) {
     if (img.complete && img.naturalWidth === 0) dropPhoto(img);
@@ -2363,6 +2438,7 @@
 
   showLanguage();
   showPhotos();
+  if (mode() === 'informatiker') nerdText();
   labelSelects();
   showSettingsSheet();
   showAppSetting();

@@ -1,9 +1,8 @@
-// The hidden Informatiker mode: the dish photos as ASCII art the server draws, and the photos
-// themselves again without the mode. Nothing on the page turns it on yet, so the tests set it
-// in the settings, as setMode in app.js does.
+// The hidden Informatiker mode: the way in (three taps on an open canteen's label, then "Yes"),
+// what it changes, and the dish photos as ASCII art the server draws.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { inEachBrowser, openSite, waitFor } from './helpers.mjs';
+import { inEachBrowser, launch, openSite, waitFor } from './helpers.mjs';
 
 const setMode = (page, mode) => page.evaluate((m) => {
   const settings = JSON.parse(localStorage.getItem('mp') || '{}');
@@ -17,7 +16,83 @@ const firstThumbs = (page) => page.$$eval('.thumb', (imgs) => imgs
   .filter((img) => img.getBoundingClientRect().top < innerHeight && img.offsetParent)
   .map((img) => ({ src: img.getAttribute('src'), loaded: img.complete && img.naturalWidth > 0 })));
 
+// Today in Zurich, YYYY-MM-DD.
+const zurichToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Zurich' }).format(new Date());
+
+// Three taps in a row on the label of the first canteen open now.
+async function tapThrice(page) {
+  const label = page.locator('.status.open').first();
+  for (let i = 0; i < 3; i++) await label.tap();
+}
+
 inEachBrowser((t) => {
+  test('three taps on an open canteen\'s label ask; "No" does nothing, "Yes" turns the mode on', async () => {
+    const s = await launch(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'de-CH' });
+    try {
+      // Noon in Zurich (11:00 UTC is 12:00 or 13:00 there), when the test site's canteens are open.
+      await s.context.clock.setFixedTime(new Date(`${zurichToday()}T11:00:00Z`));
+      await s.page.goto(`${t.site.url}/`);
+      await s.page.waitForSelector('.status.open');
+      const asked = () => s.page.evaluate(() => document.getElementById('cs-question').open);
+      const modeOn = () => s.page.evaluate(() => document.documentElement.dataset.mode === 'informatiker');
+
+      // Two taps aren't enough.
+      const label = s.page.locator('.status.open').first();
+      await label.tap();
+      await label.tap();
+      await s.page.waitForTimeout(700);
+      assert.equal(await asked(), false);
+
+      await tapThrice(s.page);
+      await s.page.waitForFunction(() => document.getElementById('cs-question').open);
+      assert.equal(await s.page.locator('#cs-question-title').innerText(), 'Studierst Du Informatik?');
+      await s.page.click('#cs-no');
+      await s.page.waitForFunction(() => !document.getElementById('cs-question').open);
+      assert.equal(await modeOn(), false);
+
+      await tapThrice(s.page);
+      await s.page.waitForFunction(() => document.getElementById('cs-question').open);
+      await s.page.click('#cs-yes');
+      await s.page.waitForFunction(() => document.documentElement.dataset.mode === 'informatiker');
+      assert.equal(await s.page.evaluate(() => JSON.parse(localStorage.getItem('mp')).mode), 'informatiker');
+
+      // What it changes, at once and after a reload.
+      for (const reload of [false, true]) {
+        if (reload) await s.page.reload();
+        await s.page.waitForFunction(() => document.documentElement.dataset.mode === 'informatiker' && !document.documentElement.classList.contains('loading'));
+        assert.equal(await s.page.locator('.brand').innerText(), 'MENSAPLAN_ZUERICH');
+        assert.match(await s.page.locator('.site-footer').innerText(), /\(ZFV\)\. Update: \d{10}/);
+        assert.doesNotMatch(await s.page.locator('body').innerText(), /[äöüÄÖÜ]/);
+        const names = await s.page.$$eval('.dish:not([hidden]) .name-text', (els) => els.filter((el) => el.offsetParent).map((el) => el.innerText));
+        assert.ok(names.length > 0 && names.every((name) => !/\s/.test(name) && name.includes('_')), JSON.stringify(names));
+
+        await s.page.click('#open-settings');
+        await s.page.waitForFunction(() => document.getElementById('settings').open);
+        const settings = await s.page.evaluate(() => ({
+          starred: document.querySelector('[data-open-page="star"] .nav-title').innerText,
+          search: document.getElementById('set-search').innerText,
+          budget: document.getElementById('budget-title').innerText,
+          switches: [...document.querySelectorAll('#settings .switch')].map((el) => getComputedStyle(el, '::before').content + getComputedStyle(el, '::after').content),
+        }));
+        assert.equal(settings.starred, 'Markierte Knoten');
+        assert.equal(settings.search, 'Binaerer Suchbaum');
+        assert.match(settings.budget, /^max\s*g ∈ angezeigteGerichte\s*c\(g\)$/);
+        assert.ok(settings.switches.length > 0 && settings.switches.every((c) => /^"!""(true|false)"$/.test(c)), JSON.stringify(settings.switches));
+        // The ! flips a switch, and it reads true then.
+        const search = s.page.locator('[data-setting="search"]');
+        const before = await search.getAttribute('aria-checked');
+        await search.click();
+        assert.notEqual(await search.getAttribute('aria-checked'), before);
+        await search.click();
+        await s.page.keyboard.press('Escape');
+        await s.page.waitForFunction(() => !document.getElementById('settings').open);
+      }
+      assert.deepEqual(s.errors, []);
+    } finally {
+      await s.close();
+    }
+  });
+
   test('in the Informatiker mode, the photos show as ASCII art, and without it as photos', async () => {
     const s = await openSite(t);
     try {

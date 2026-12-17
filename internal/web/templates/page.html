@@ -70,7 +70,7 @@
      settings (boot.js sets html[data-search] before anything is drawn). -->
 <header class="topbar" id="topbar">
   <div class="container site-header">
-    <a class="brand" href="/">Mensaplan Zürich</a>
+    <a class="brand" href="/">{{call .B "brand"}}</a>
     <div class="header-actions">
       <button class="icon-btn" type="button" id="open-settings" aria-label="{{call .T "settings"}}" data-i18n="aria-label:settings"><svg><use href="#i-settings"/></svg></button>
     </div>
@@ -407,6 +407,19 @@
     <li><svg><use href="#i-download"/></svg><span>{{call .B "androidStep2"}}</span></li>
     <li><svg><use href="#i-check"/></svg><span>{{call .B "androidStep3"}}</span></li>
   </ol>
+</dialog>
+
+<!-- The way into the Informatiker mode, an easter egg: three taps on the label of a canteen
+     that is open now ask this (see askInformatiker in app.js). "No", Escape or a tap outside
+     close it; "Yes" turns the mode on. -->
+<dialog class="sheet question" id="cs-question" aria-labelledby="cs-question-title" tabindex="-1" autofocus>
+  <div class="sheet-head">
+    <h2 class="sheet-title" id="cs-question-title">{{call .B "csQuestion"}}</h2>
+  </div>
+  <div class="question-answers">
+    <button class="chip" type="button" id="cs-no">{{call .B "no"}}</button>
+    <button class="chip primary" type="button" id="cs-yes">{{call .B "yes"}}</button>
+  </div>
 </dialog>
 </body>
 </html>

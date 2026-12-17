@@ -597,6 +597,39 @@ dialog.sheet:focus { outline: none; }
 }
 .steps svg { width: 20px; height: 20px; margin-top: 2px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
+/* The question that turns the Informatiker mode on: a short sheet, its answers at the end. */
+dialog.sheet.question { max-width: 420px; }
+.question-answers { display: flex; justify-content: flex-end; gap: 10px; }
+.question-answers .chip { min-width: 84px; padding: 9px 18px; font-size: 0.9rem; }
+
+/* ---------- The Informatiker mode (html[data-mode='informatiker'], see app.js) ---------- */
+/* The budget's heading is a formula: max over the dishes shown of their price. */
+.formula { font-family: 'Times New Roman', Times, serif; font-size: 1.1em; font-weight: 400; white-space: nowrap; }
+.formula var { font-style: italic; }
+.formula sub { font-size: 0.72em; vertical-align: -0.45em; line-height: 0; }
+/* Dish names have _ for their spaces, so they break anywhere instead. */
+html[data-mode='informatiker'] .name-text,
+html[data-mode='informatiker'] [data-dish-name] { overflow-wrap: anywhere; }
+/* Switches and the tick box read true or false; the ! before it, the negation, flips it. */
+html[data-mode='informatiker'] .switch,
+html[data-mode='informatiker'] .check input {
+  appearance: none; -webkit-appearance: none; display: inline-flex; align-items: baseline;
+  width: auto; height: auto; padding: 4px 2px; border-radius: 4px; background: none; accent-color: auto;
+  font-family: var(--font-mono); font-size: 0.85rem; font-weight: 600; color: var(--text-sub); cursor: pointer;
+}
+html[data-mode='informatiker'] .switch::before,
+html[data-mode='informatiker'] .check input::before {
+  content: '!'; margin-right: 3px; font-size: 0.75em; color: var(--text-sub);
+}
+html[data-mode='informatiker'] .switch::after,
+html[data-mode='informatiker'] .check input::after {
+  content: 'false'; position: static; width: auto; height: auto; border-radius: 0;
+  background: none; box-shadow: none; transform: none; transition: none;
+}
+html[data-mode='informatiker'] .switch[aria-checked='true']::after,
+html[data-mode='informatiker'] .check input:checked::after { content: 'true'; color: var(--text); }
+html[data-mode='informatiker'] .check input:disabled { cursor: default; opacity: 0.6; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }

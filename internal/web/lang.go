@@ -36,12 +36,21 @@ func both(en, de string) template.HTML {
 // <span data-mode-text="mode">, "" for the page without a mode; app.css shows only those of the
 // page's mode.
 func tr(key string, args ...any) template.HTML {
-	normal := both(translate("en", key, args...), translate("de", key, args...))
+	return trEach(key, func(string) []any { return args })
+}
+
+// trEach is tr with the arguments for each language from args, such as a word.
+func trEach(key string, args func(lang string) []any) template.HTML {
+	normal := both(translate("en", key, args("en")...), translate("de", key, args("de")...))
 	var variants string
 	for _, mode := range modes {
 		if hasModeText(mode, key) {
-			variants += `<span data-mode-text="` + mode + `">` +
-				string(both(translateIn(mode, "en", key, args...), translateIn(mode, "de", key, args...))) + `</span>`
+			en, de := modeHTML(mode, "en", key, args("en")...), modeHTML(mode, "de", key, args("de")...)
+			text := en
+			if en != de {
+				text = `<span lang="en">` + en + `</span><span lang="de">` + de + `</span>`
+			}
+			variants += `<span data-mode-text="` + mode + `">` + string(text) + `</span>`
 		}
 	}
 	if variants == "" {
