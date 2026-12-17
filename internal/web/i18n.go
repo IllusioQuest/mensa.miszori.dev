@@ -237,6 +237,7 @@ var modeTexts = map[string]map[string]map[string]string{
 			"setTheme":     "Theme",
 			"setApp":       "npm install mensaplan",
 			"backToday":    "cd ~",
+			"setNear":      "Use Dijkstra",
 		},
 		"de": {
 			"brand":        "MENSAPLAN_ZUERICH",
@@ -251,6 +252,7 @@ var modeTexts = map[string]map[string]map[string]string{
 			"setTheme":     "Theme",
 			"setApp":       "npm install mensaplan",
 			"backToday":    "cd ~",
+			"setNear":      "Dijkstra verwenden",
 		},
 	},
 }

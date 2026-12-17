@@ -83,6 +83,7 @@ inEachBrowser((t) => {
           search: document.getElementById('set-search').innerText,
           budget: document.getElementById('budget-title').innerText,
           sorting: document.querySelector('#settings .group-title').innerText,
+          near: document.getElementById('set-near').innerText,
           language: document.querySelector('#lang-setting h4').innerText,
           theme: document.querySelector('[data-setting="theme"]').closest('.setting-head').querySelector('h4').innerText,
           app: document.querySelector('#app-setting h4 [data-mode-text="informatiker"]').textContent,
@@ -90,6 +91,7 @@ inEachBrowser((t) => {
         }));
         assert.equal(settings.starred, 'Markierte Knoten');
         assert.equal(settings.search, 'Binaerer Suchbaum');
+        assert.equal(settings.near, 'Dijkstra verwenden');
         assert.deepEqual([settings.sorting, settings.language, settings.theme, settings.app], ['Comparator', 'Σ*', 'Theme', 'npm install mensaplan']);
         assert.match(settings.budget, /^max\s*g ∈ angezeigteGerichte\s*c\(g\)$/);
         assert.ok(settings.switches.length > 0 && settings.switches.every((c) => /^"=""(true|false)"$/.test(c)), JSON.stringify(settings.switches));
