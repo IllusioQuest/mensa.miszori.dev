@@ -51,6 +51,7 @@ import (
 	_ "time/tzdata" // include the time zone database, so Europe/Zurich works in any container
 
 	"mensaplan/internal/admin"
+	"mensaplan/internal/ascii"
 	"mensaplan/internal/catalog"
 	"mensaplan/internal/eth"
 	"mensaplan/internal/food2050"
@@ -124,6 +125,13 @@ func run(log *slog.Logger, logs *monitor.LogRing) error {
 		Log:         log,
 		Gone:        store.ForgetPhoto,
 		Count:       mon.CountPhoto,
+	}
+	// The photos of the hidden Informatiker mode, drawn as ASCII art. Without colour (see
+	// package ascii), the mode shows the photos themselves.
+	if err := ascii.Works(photoHandler.Dir); err != nil {
+		log.Warn("photos as ASCII art are off", "err", err)
+	} else {
+		photoHandler.ASCII = ascii.Draw
 	}
 
 	// Menus are refreshed in the background; the site serves what the store has meanwhile.

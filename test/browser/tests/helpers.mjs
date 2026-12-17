@@ -39,7 +39,11 @@ export function inEachBrowser(tests) {
 async function startSite() {
   const binary = join(mkdtempSync(join(tmpdir(), 'mensaplan-site-')), 'site');
   execFileSync('go', ['build', '-o', binary, './test/browser/site'], { cwd: repo, stdio: 'inherit' });
-  const child = spawn(binary, ['-addr', '127.0.0.1:0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+  // COLORTERM: the photos of the Informatiker mode are drawn in colour only with it (see
+  // internal/ascii).
+  const child = spawn(binary, ['-addr', '127.0.0.1:0'], {
+    stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, COLORTERM: 'truecolor' },
+  });
   const address = await new Promise((resolve, reject) => {
     child.stdout.on('data', (data) => {
       const ready = String(data).match(/ready (\S+)/);

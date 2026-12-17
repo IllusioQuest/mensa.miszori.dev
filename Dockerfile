@@ -15,6 +15,9 @@ FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c
 COPY --from=build /mensaplan /mensaplan
 COPY --from=build --chown=65532:65532 /data /data
 ENV DATA_DIR=/data
+# The ASCII art of the hidden Informatiker mode is drawn in colour only for a "terminal" with
+# 24-bit colour (see internal/ascii).
+ENV COLORTERM=truecolor
 VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/mensaplan"]
