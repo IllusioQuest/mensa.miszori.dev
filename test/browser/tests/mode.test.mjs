@@ -19,6 +19,12 @@ const firstThumbs = (page) => page.$$eval('.thumb', (imgs) => imgs
 // Today in Zurich, YYYY-MM-DD.
 const zurichToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Zurich' }).format(new Date());
 
+// The time today at a clock time in Zurich, whether it is on summer time or not.
+function zurichAt(clock) {
+  return [1, 2].map((offset) => new Date(`${zurichToday()}T${clock}:00+0${offset}:00`))
+    .find((date) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Zurich', hour: '2-digit', minute: '2-digit' }).format(date) === clock);
+}
+
 // Three taps in a row on the label of the first canteen open now.
 async function tapThrice(page) {
   const label = page.locator('.status.open').first();
@@ -26,15 +32,26 @@ async function tapThrice(page) {
 }
 
 inEachBrowser((t) => {
-  test('three taps on an open canteen\'s label ask; "No" does nothing, "Yes" turns the mode on', async () => {
+  test('three taps on a canteen\'s label at "Open · 42 min" ask; "No" does nothing, "Yes" turns the mode on', async () => {
     const s = await launch(t, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale: 'de-CH' });
     try {
-      // Noon in Zurich (11:00 UTC is 12:00 or 13:00 there), when the test site's canteens are open.
-      await s.context.clock.setFixedTime(new Date(`${zurichToday()}T11:00:00Z`));
-      await s.page.goto(`${t.site.url}/`);
-      await s.page.waitForSelector('.status.open');
       const asked = () => s.page.evaluate(() => document.getElementById('cs-question').open);
       const modeOn = () => s.page.evaluate(() => document.documentElement.dataset.mode === 'informatiker');
+
+      // At noon the test site's canteens are open for two more hours: three taps do nothing.
+      await s.context.clock.setFixedTime(zurichAt('12:00'));
+      await s.page.goto(`${t.site.url}/`);
+      await s.page.waitForSelector('.status.open');
+      assert.match(await s.page.locator('.status.open').first().innerText(), / · 2h 00$/);
+      await tapThrice(s.page);
+      await s.page.waitForTimeout(700);
+      assert.equal(await asked(), false);
+
+      // They close at 14:00, so at 13:18 the label reads "Offen · 42 min".
+      await s.context.clock.setFixedTime(zurichAt('13:18'));
+      await s.page.reload();
+      await s.page.waitForSelector('.status.open');
+      assert.match(await s.page.locator('.status.open').first().innerText(), / · 42 min$/);
 
       // Two taps aren't enough.
       const label = s.page.locator('.status.open').first();

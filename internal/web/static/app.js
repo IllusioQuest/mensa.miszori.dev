@@ -1866,8 +1866,9 @@
     nerdObserver.observe(document.body, { subtree: true, childList: true, characterData: true });
   }
 
-  // The way in: three taps (or clicks) in a row on the label of a canteen open now ("Open ·
-  // 42 min") ask whether the visitor studies computer science; "Yes" turns the mode on.
+  // The way in: three taps (or clicks) in a row on the label of a canteen open for exactly 42
+  // more minutes ("Open · 42 min", as the label shows it) ask whether the visitor studies
+  // computer science; "Yes" turns the mode on.
   const question = document.getElementById('cs-question');
   const TAPS = 3;
   const TAP_GAP = 500; // ms at most between two taps
@@ -1875,7 +1876,7 @@
   grid.addEventListener('pointerup', (e) => {
     if (e.button !== 0 || mode()) return;
     const label = e.target.closest('.status.open');
-    if (!label || !isToday) return;
+    if (!label || !isToday || !label.textContent.endsWith(' · 42 min')) return;
     const now = e.timeStamp;
     taps = taps.label === label && now - taps.at < TAP_GAP
       ? { label, count: taps.count + 1, at: now }
