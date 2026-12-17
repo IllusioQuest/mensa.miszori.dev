@@ -70,8 +70,9 @@ inEachBrowser((t) => {
         assert.equal(await s.page.evaluate(() => document.querySelector('#back-today [data-mode-text="informatiker"]').textContent), 'cd ~');
         assert.match(await s.page.evaluate(() => document.querySelector('.cal-month [data-mode-text="informatiker"]').textContent),
           /^\d{4}-\d{2}( – \d{4}-\d{2})?$/);
-        assert.match(await s.page.evaluate(() => getComputedStyle(document.body).fontFamily), /^"JetBrains Mono/);
-        assert.equal(await s.page.evaluate(() => getComputedStyle(document.querySelector('.search-box'), '::before').content), '"~/mensa>"');
+        // Browsers write the names of fonts and generated texts with or without quotes.
+        assert.match(await s.page.evaluate(() => getComputedStyle(document.body).fontFamily), /^["']?JetBrains Mono/);
+        assert.equal(await s.page.evaluate(() => getComputedStyle(document.querySelector('.search-box'), '::before').content.replace(/["']/g, '')), '~/mensa>');
         await s.page.evaluate(() => { document.getElementById('no-results').hidden = false; });
         assert.equal(await s.page.locator('#no-results').innerText(), '404 Not Found');
         await s.page.evaluate(() => { document.getElementById('no-results').hidden = true; });
@@ -87,14 +88,14 @@ inEachBrowser((t) => {
           language: document.querySelector('#lang-setting h4').innerText,
           theme: document.querySelector('[data-setting="theme"]').closest('.setting-head').querySelector('h4').innerText,
           app: document.querySelector('#app-setting h4 [data-mode-text="informatiker"]').textContent,
-          switches: [...document.querySelectorAll('#settings .switch')].map((el) => getComputedStyle(el, '::before').content + getComputedStyle(el, '::after').content),
+          switches: [...document.querySelectorAll('#settings .switch')].map((el) => (getComputedStyle(el, '::before').content + getComputedStyle(el, '::after').content).replace(/["']/g, '')),
         }));
         assert.equal(settings.starred, 'Markierte Knoten');
         assert.equal(settings.search, 'Binaerer Suchbaum');
         assert.equal(settings.near, 'Dijkstra verwenden');
         assert.deepEqual([settings.sorting, settings.language, settings.theme, settings.app], ['Comparator', 'Σ*', 'Theme', 'npm install mensaplan']);
         assert.match(settings.budget, /^max\s*g ∈ angezeigteGerichte\s*c\(g\)$/);
-        assert.ok(settings.switches.length > 0 && settings.switches.every((c) => /^"=""(true|false)"$/.test(c)), JSON.stringify(settings.switches));
+        assert.ok(settings.switches.length > 0 && settings.switches.every((c) => /^=(true|false)$/.test(c)), JSON.stringify(settings.switches));
         // A tap flips a switch, and it reads the other value then.
         const search = s.page.locator('[data-setting="search"]');
         const before = await search.getAttribute('aria-checked');
