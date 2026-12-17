@@ -86,8 +86,8 @@ inEachBrowser((t) => {
         assert.equal(settings.starred, 'Markierte Knoten');
         assert.equal(settings.search, 'Binaerer Suchbaum');
         assert.match(settings.budget, /^max\s*g ∈ angezeigteGerichte\s*c\(g\)$/);
-        assert.ok(settings.switches.length > 0 && settings.switches.every((c) => /^"!""(true|false)"$/.test(c)), JSON.stringify(settings.switches));
-        // The ! flips a switch, and it reads true then.
+        assert.ok(settings.switches.length > 0 && settings.switches.every((c) => /^"=""(true|false)"$/.test(c)), JSON.stringify(settings.switches));
+        // A tap flips a switch, and it reads the other value then.
         const search = s.page.locator('[data-setting="search"]');
         const before = await search.getAttribute('aria-checked');
         await search.click();

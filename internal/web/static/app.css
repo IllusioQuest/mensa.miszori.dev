@@ -624,16 +624,17 @@ html[data-mode='informatiker'] .status { white-space: normal; text-align: right;
 /* Dish names have _ for their spaces, so they break anywhere instead. */
 html[data-mode='informatiker'] .name-text,
 html[data-mode='informatiker'] [data-dish-name] { overflow-wrap: anywhere; }
-/* Switches and the tick box read true or false; the ! before it, the negation, flips it. */
+/* Switches and the tick box read like an assignment, "= true" or "= false"; a tap flips it. */
 html[data-mode='informatiker'] .switch,
 html[data-mode='informatiker'] .check input {
   appearance: none; -webkit-appearance: none; display: inline-flex; align-items: baseline;
   width: auto; height: auto; padding: 4px 2px; border-radius: 4px; background: none; accent-color: auto;
+  box-sizing: content-box; min-width: 6.6ch; justify-content: flex-start; /* "= true" lines up with "= false" */
   font-family: var(--font-mono); font-size: 0.85rem; font-weight: 600; color: var(--text-sub); cursor: pointer;
 }
 html[data-mode='informatiker'] .switch::before,
 html[data-mode='informatiker'] .check input::before {
-  content: '!'; margin-right: 3px; font-size: 0.75em; color: var(--text-sub);
+  content: '='; margin-right: 0.6ch; color: var(--text-sub);
 }
 html[data-mode='informatiker'] .switch::after,
 html[data-mode='informatiker'] .check input::after {
