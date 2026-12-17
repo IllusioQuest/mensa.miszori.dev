@@ -185,7 +185,7 @@ type pageData struct {
 	Canteens  []canteenView
 	Footer    template.HTML // where the menus come from
 	Updated   template.HTML // when they were last refreshed
-	JSTexts   string        // every interface text in both languages, as JSON, for app.js
+	JSTexts   string        // every interface text in both languages and every mode, as JSON, for app.js
 	Stats     bool          // the page sends anonymous usage reports, see Server.Stats
 }
 
@@ -334,7 +334,8 @@ func (s *Server) buildPage(lang, requested, meal string, now time.Time) pageData
 		p.Updated = tr("updated", updated)
 	}
 
-	js, _ := json.Marshal(texts)
+	// {"en": {...}, "de": {...}, "modes": {"informatiker": {"en": {...}, "de": {...}}}}
+	js, _ := json.Marshal(map[string]any{"en": texts["en"], "de": texts["de"], "modes": modeTexts})
 	p.JSTexts = string(js)
 	p.Stats = s.Stats != nil
 	p.Menus = menusHash(p)

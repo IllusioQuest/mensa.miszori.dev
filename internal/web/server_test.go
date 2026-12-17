@@ -448,3 +448,17 @@ func TestLaunchImages(t *testing.T) {
 		t.Errorf("%d light and %d dark launch images", themes["light"], themes["dark"])
 	}
 }
+
+// A text a mode changes is on the page in every mode, the others only once.
+func TestModeTexts(t *testing.T) {
+	modeTexts["informatiker"]["en"]["lunch"] = "lunch()"
+	defer delete(modeTexts["informatiker"]["en"], "lunch")
+	want := `<span data-mode-text=""><span lang="en">Lunch</span><span lang="de">Mittag</span></span>` +
+		`<span data-mode-text="informatiker"><span lang="en">lunch()</span><span lang="de">Mittag</span></span>`
+	if got := string(tr("lunch")); got != want {
+		t.Errorf("tr(lunch) = %s\nwant %s", got, want)
+	}
+	if got := string(tr("dinner")); strings.Contains(got, "data-mode-text") {
+		t.Errorf("tr(dinner) = %s, want it once", got)
+	}
+}

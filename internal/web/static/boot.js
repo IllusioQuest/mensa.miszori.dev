@@ -26,6 +26,8 @@
   if (settings.lang === 'en' || settings.lang === 'de') root.lang = settings.lang;
   else if ((navigator.languages?.[0] || navigator.language || '').toLowerCase().startsWith('de')) root.lang = 'de';
   if (settings.theme === 'light' || settings.theme === 'dark') root.dataset.theme = settings.theme;
+  // A hidden mode, once the visitor found it (see setMode in app.js).
+  if (settings.mode === 'informatiker') root.dataset.mode = settings.mode;
   // The search bar shows only for visitors who turned it on.
   if (settings.search === true) root.dataset.search = '';
   // So does the footer, unless the visitor removed it.

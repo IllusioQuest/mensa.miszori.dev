@@ -112,6 +112,10 @@
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Every text is on the page in English and German; only the page's language shows. */
 html[lang='en'] [lang='de'], html[lang='de'] [lang='en'] { display: none !important; }
+/* A text a hidden mode changes is there in every mode (see tr in lang.go); only the page's
+   mode shows. */
+html:not([data-mode='informatiker']) [data-mode-text='informatiker'],
+html[data-mode='informatiker'] [data-mode-text=''] { display: none !important; }
 .icons { position: absolute; }
 /* The page scrolls but doesn't zoom with two fingers (see also the viewport in page.html). */
 html { -webkit-text-size-adjust: 100%; touch-action: pan-x pan-y; }

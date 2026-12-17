@@ -79,26 +79,53 @@
   const browserLang = root.lang === 'de' ? 'de' : 'en';
   const language = () => settings.lang || browserLang;
 
+  // A mode is a hidden variant of the page (see modes in i18n.go), which the visitor has to
+  // find: some texts change, and the dish photos show as ASCII art. Like the language, it is
+  // kept in the settings and never sent to the server; boot.js sets <html data-mode> before
+  // anything is drawn. '' is the page without a mode.
+  const MODES = ['informatiker'];
+  const mode = () => (MODES.includes(settings.mode) ? settings.mode : '');
+
   // ---------- texts in both languages ----------
   //
   // Every text on the page is there in English and German, each in a <span lang>; app.css
   // shows the spans of the page's language. Texts this script writes follow the same rule, so
-  // switching the language only has to change <html lang> and a few attributes.
+  // switching the language only has to change <html lang> and a few attributes. The same goes
+  // for modes: a text a mode changes is there in every mode, each in a <span data-mode-text>,
+  // and app.css shows those of <html data-mode>.
+
+  // textIn is a text in a language and mode: the mode's own, where it has one.
+  const textIn = (lang, key, m = mode()) => allTexts.modes?.[m]?.[lang]?.[key] ?? allTexts[lang]?.[key] ?? '';
+  const modesOf = (key) => MODES.filter((m) => ['en', 'de'].some((lang) => allTexts.modes?.[m]?.[lang]?.[key] !== undefined));
 
   function setText(el, key, count) {
-    el.replaceChildren(...['en', 'de'].map((lang) => Object.assign(document.createElement('span'), {
-      lang, textContent: (allTexts[lang]?.[key] || '').replace('%d', count),
-    })));
+    const spans = (m) => ['en', 'de'].map((lang) => Object.assign(document.createElement('span'), {
+      lang, textContent: textIn(lang, key, m).replace('%d', count),
+    }));
+    const changed = modesOf(key);
+    if (changed.length === 0) {
+      el.replaceChildren(...spans(''));
+      return;
+    }
+    el.replaceChildren(...['', ...changed].map((m) => {
+      const variant = document.createElement('span');
+      variant.dataset.modeText = m;
+      variant.append(...spans(m));
+      return variant;
+    }));
   }
+
+  // shownText is the text of el as it shows in a language and the page's mode.
+  const shownText = (el, lang) => (el.querySelector(`[data-mode-text="${mode()}"] [lang="${lang}"]`)
+    || el.querySelector(`[lang="${lang}"]`) || el).textContent.trim();
 
   // Attributes can't hold two languages; they are set to the current one.
   // data-i18n="aria-label:settings" sets aria-label to the text "settings".
   function showLanguage() {
     root.lang = language();
-    const texts = allTexts[language()] || {};
     for (const el of document.querySelectorAll('[data-i18n]')) {
       const [attr, key] = el.dataset.i18n.split(':');
-      el.setAttribute(attr, (texts[key] || '') + (el.dataset.i18nSuffix || ''));
+      el.setAttribute(attr, textIn(language(), key) + (el.dataset.i18nSuffix || ''));
     }
   }
 
@@ -451,7 +478,7 @@
         continue;
       }
       el.replaceChildren(...['en', 'de'].map((lang) => Object.assign(document.createElement('span'), {
-        lang, textContent: chosen.map((b) => (b.querySelector(`[lang="${lang}"]`) || b).textContent.trim()).join(', '),
+        lang, textContent: chosen.map((b) => shownText(b, lang)).join(', '),
       })));
     }
   }
@@ -1187,6 +1214,7 @@
   // showDay puts the day of doc, a page from the server or sw.js, in place of the one shown.
   // With keep, it is newer menus of the same day: the meal shown and the scrolling stay.
   function showDay(doc, keep = false) {
+    showPhotos(doc);
     showAroundMenus(doc);
     grid.replaceChildren(...doc.getElementById('canteens').children);
     cards = [...grid.querySelectorAll('.canteen')];
@@ -1555,7 +1583,7 @@
     budgetSlider.value = hasBudget() ? settings.budget : BUDGET_OFF;
     if (hasBudget()) budgetValue.textContent = `CHF ${settings.budget.toFixed(2)}`;
     else setText(budgetValue, 'noLimit');
-    budgetSlider.setAttribute('aria-valuetext', hasBudget() ? budgetValue.textContent : allTexts[language()]?.noLimit || '');
+    budgetSlider.setAttribute('aria-valuetext', hasBudget() ? budgetValue.textContent : textIn(language(), 'noLimit'));
     overBelow.checked = settings.overBelow === true;
     overBelow.disabled = !hasBudget();
   }
@@ -1688,7 +1716,7 @@
   // window, or in the longer German texts). Choosing in the dropdown presses the matching
   // button, so both always agree.
 
-  const visibleText = (el) => (el.querySelector(`[lang="${language()}"]`) || el).textContent.trim();
+  const visibleText = (el) => shownText(el, language());
   const selects = [...dialog.querySelectorAll('.setting-head > .segmented[data-setting]')].map((group) => {
     const select = document.createElement('select');
     for (const button of group.querySelectorAll('button')) select.append(new Option('', button.value));
@@ -1734,8 +1762,55 @@
     img.remove();
   }
   document.addEventListener('error', (e) => {
-    if (e.target instanceof HTMLImageElement && e.target.classList.contains('thumb')) dropPhoto(e.target);
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement)) return;
+    // A photo drawn as ASCII art that can't be had (offline, say): the photo itself instead.
+    if (img.dataset.photoSrc && img.getAttribute('src') !== img.dataset.photoSrc) {
+      img.dataset.noAscii = '';
+      showPhotos(img.parentElement);
+      return;
+    }
+    if (img.classList.contains('thumb')) dropPhoto(img);
   }, true);
+
+  // ---------- modes ----------
+
+  // In a mode, the dish photos show as ASCII art the server draws from them (see ASCIISuffix in
+  // photos.go): /photos/<key>-ascii1.png in place of /photos/<key>.jpg, and
+  // /photos/<key>-ascii1-large.png in place of /photos/<key>-large3.jpg. Each photo keeps its
+  // own address in data-photo-src, to go back to it.
+  const ASCII_SUFFIX = '-ascii1';
+  const asciiURL = (url) => url.replace(/\/photos\/([0-9a-f]+)(-large\d*)?\.jpg$/,
+    (_, key, large) => `/photos/${key}${ASCII_SUFFIX}${large ? '-large' : ''}.png`);
+
+  // showPhotos shows the photos within an element or document as the page's mode wants them.
+  // The thumbnail's address is its src, the large photo's its data-src until it is first shown.
+  function showPhotos(within = document) {
+    for (const img of within.querySelectorAll('img.thumb, img.photo')) {
+      const attr = img.classList.contains('thumb') ? 'src' : 'data-src';
+      img.dataset.photoSrc ||= img.getAttribute(attr);
+      const url = mode() && img.dataset.noAscii === undefined ? asciiURL(img.dataset.photoSrc) : img.dataset.photoSrc;
+      if (img.getAttribute(attr) !== url) img.setAttribute(attr, url);
+      if (attr === 'data-src' && img.getAttribute('src') && img.getAttribute('src') !== url) img.src = url;
+    }
+  }
+
+  // setMode turns a mode on, or with '' off, and saves it. The texts change at once (see
+  // setText), the photos as their drawings arrive. Nothing calls it yet: the easter egg that
+  // turns the Informatiker mode on is still to come.
+  function setMode(next) {
+    if (MODES.includes(next)) settings.mode = next;
+    else delete settings.mode;
+    saveSettings();
+    if (mode()) root.dataset.mode = mode();
+    else delete root.dataset.mode;
+    showLanguage();
+    showSummaries();
+    showBudget();
+    labelSelects();
+    fitControls();
+    showPhotos();
+  }
   // Photos that already failed before this script ran.
   for (const img of document.querySelectorAll('.thumb')) {
     if (img.complete && img.naturalWidth === 0) dropPhoto(img);
@@ -1872,6 +1947,9 @@
 
     const going = [...cardsOut, ...dishesOut, ...[...cardsIn, ...dishesIn].map(([, live]) => live).filter(Boolean)];
     const coming = [...cardsIn, ...dishesIn].map(([fresh]) => fresh);
+    // Their photos as the mode wants them, before they load; only now, as old and doc had to be
+    // compared as the server sent them.
+    for (const el of coming) showPhotos(el);
     // Where the dishes that came go, before they leave doc for this page: a page parsed by
     // DOMParser loads no photos, so the photos below couldn't be loaded there.
     const listFor = new Map(dishesIn.filter(([, live]) => !live).map(([fresh]) => [fresh, liveList(fresh)]));
@@ -2144,7 +2222,7 @@
     el.append(...['en', 'de'].map((lang) => {
       const [first, second] = [long(lang, new Date()), long(lang, shown)];
       return Object.assign(document.createElement('span'), {
-        lang, textContent: (allTexts[lang]?.noMenusToday || '').replace('%s', first).replace('%s', second),
+        lang, textContent: textIn(lang, 'noMenusToday').replace('%s', first).replace('%s', second),
       });
     }));
     offlineNotice.after(el);
@@ -2284,6 +2362,7 @@
   }
 
   showLanguage();
+  showPhotos();
   labelSelects();
   showSettingsSheet();
   showAppSetting();

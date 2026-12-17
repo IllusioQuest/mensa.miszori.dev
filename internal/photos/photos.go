@@ -57,6 +57,13 @@ const (
 // answered with the current photo.
 const LargeSuffix = "-large3"
 
+// ASCIISuffix marks a photo drawn as ASCII art, for the page's hidden Informatiker mode:
+// /photos/<key>-ascii1.png is the thumbnail drawn so, /photos/<key>-ascii1-large.png the large
+// photo. They are drawn from the saved photos by Handler.ASCII, on the first request for each,
+// and saved next to them. Like LargeSuffix's, its number goes up whenever the drawing changes,
+// so browsers fetch the new one.
+const ASCIISuffix = "-ascii1"
+
 // oldLargeSuffixes are the names of earlier sizes, answered like LargeSuffix; their files
 // are deleted by Prune.
 var oldLargeSuffixes = []string{"-large", "-large2"}
@@ -114,7 +121,8 @@ var (
 )
 
 // Handler serves GET /photos/{file}, where file is "<key>.jpg" or "<key>-large3.jpg" (or an
-// earlier name of the large photo, see LargeSuffix).
+// earlier name of the large photo, see LargeSuffix), or one of those drawn as ASCII art,
+// "<key>-ascii1.png" or "<key>-ascii1-large.png" (see ASCIISuffix).
 type Handler struct {
 	Dir    string                                 // where thumbnails are cached
 	Lookup func(key string) (url string, ok bool) // source URL of a photo key (menu.Store.PhotoURL)
@@ -131,10 +139,16 @@ type Handler struct {
 	// photo was deleted there, usually because the canteen replaced it. The menus can then
 	// look up the dish's current photo (menu.Store.ForgetPhoto).
 	Gone func(url string)
+	// ASCII, if set, draws a saved photo as ASCII art (see ASCIISuffix): it reads the JPEG at
+	// src, the thumbnail or (large) the large photo, and writes a PNG to dst. It is called once
+	// per file and one at a time. Without it, ASCII photos are not found, and the page shows the
+	// photos themselves instead.
+	ASCII func(src, dst string, large bool) error
 	// Count, if set, is called once for every download with its outcome: "downloaded",
 	// "gone" (404), "logo" (a placeholder, not a photo) or "failed" (see monitor.CountPhoto).
 	Count func(outcome string)
 
+	drawing  sync.Mutex // held while ASCII draws a photo
 	mu       sync.Mutex
 	inFlight map[string]*download // photos being downloaded right now, by key
 	failed   map[string]Failure   // the last failed download of a photo, by key
@@ -192,41 +206,117 @@ type download struct {
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	name, ok := strings.CutSuffix(r.PathValue("file"), ".jpg")
+	file := r.PathValue("file")
+	if name, ok := strings.CutSuffix(file, ".png"); ok {
+		h.serveASCII(w, r, name)
+		return
+	}
+	name, ok := strings.CutSuffix(file, ".jpg")
 	key, large := largeKey(name)
 	if !ok || !validKey(key) {
 		http.NotFound(w, r)
 		return
 	}
-	path := filepath.Join(h.Dir, key+".jpg")
-	if large {
-		path = filepath.Join(h.Dir, key+LargeSuffix+".jpg")
-	}
-	none := filepath.Join(h.Dir, key+".logo") // marks keys that turned out not to be photos
-	if _, err := os.Stat(none); err == nil {
-		http.NotFound(w, r)
+	path := h.photoPath(key, large)
+	if !h.available(w, r, key, path) {
 		return
-	}
-	if _, err := os.Stat(path); err != nil {
-		url, known := h.Lookup(key)
-		if !known {
-			http.NotFound(w, r)
-			return
-		}
-		err := h.fetchOnce(url, key)
-		if errors.Is(err, errNotAPhoto) {
-			_ = os.WriteFile(none, nil, 0o644)
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			http.Error(w, "photo unavailable", http.StatusBadGateway)
-			return
-		}
 	}
 	// A key always stands for the same source URL, so browsers may keep it for a long time.
 	w.Header().Set("Cache-Control", "public, max-age=2592000, immutable")
 	http.ServeFile(w, r, path)
+}
+
+// photoPath is where the thumbnail of key is saved, or with large its large photo.
+func (h *Handler) photoPath(key string, large bool) string {
+	if large {
+		return filepath.Join(h.Dir, key+LargeSuffix+".jpg")
+	}
+	return filepath.Join(h.Dir, key+".jpg")
+}
+
+// available makes sure the photo of key is saved at path, downloading it if it isn't yet. If
+// that fails, it answers the request with the reason and returns false.
+func (h *Handler) available(w http.ResponseWriter, r *http.Request, key, path string) bool {
+	none := filepath.Join(h.Dir, key+".logo") // marks keys that turned out not to be photos
+	if _, err := os.Stat(none); err == nil {
+		http.NotFound(w, r)
+		return false
+	}
+	if _, err := os.Stat(path); err == nil {
+		return true
+	}
+	url, known := h.Lookup(key)
+	if !known {
+		http.NotFound(w, r)
+		return false
+	}
+	err := h.fetchOnce(url, key)
+	if errors.Is(err, errNotAPhoto) {
+		_ = os.WriteFile(none, nil, 0o644)
+		http.NotFound(w, r)
+		return false
+	}
+	if err != nil {
+		http.Error(w, "photo unavailable", http.StatusBadGateway)
+		return false
+	}
+	return true
+}
+
+// serveASCII answers /photos/<name>.png: a photo drawn as ASCII art (see ASCIISuffix), drawn
+// from the saved photo on the first request and saved for the next ones.
+func (h *Handler) serveASCII(w http.ResponseWriter, r *http.Request, name string) {
+	key, large, ok := asciiKey(name)
+	if !ok || !validKey(key) || h.ASCII == nil {
+		http.NotFound(w, r)
+		return
+	}
+	path := filepath.Join(h.Dir, name+".png")
+	if _, err := os.Stat(path); err != nil {
+		src := h.photoPath(key, large)
+		if !h.available(w, r, key, src) {
+			return
+		}
+		if err := h.draw(src, path, large); err != nil {
+			if h.Log != nil {
+				h.Log.Error("drawing photo as ASCII art failed", "key", key, "large", large, "err", err)
+			}
+			http.Error(w, "photo unavailable", http.StatusBadGateway)
+			return
+		}
+	}
+	w.Header().Set("Cache-Control", "public, max-age=2592000, immutable")
+	http.ServeFile(w, r, path)
+}
+
+// draw has ASCII draw src into dst, one photo at a time. It draws into a temporary file first,
+// so a half-written one is never served, and not at all if another request has drawn it
+// meanwhile.
+func (h *Handler) draw(src, dst string, large bool) (err error) {
+	h.drawing.Lock()
+	defer h.drawing.Unlock()
+	if _, err := os.Stat(dst); err == nil {
+		return nil
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("drawing %s: %v", src, p)
+		}
+	}()
+	tmp := fmt.Sprintf("%s.%d.tmp", dst, time.Now().UnixNano())
+	if err := h.ASCII(src, tmp, large); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// asciiKey reads the name of a photo drawn as ASCII art without its ".png": "<key>-ascii1" or
+// "<key>-ascii1-large". ok is false for any other name, an earlier ASCIISuffix's included.
+func asciiKey(name string) (key string, large, ok bool) {
+	name, large = strings.CutSuffix(name, "-large")
+	key, ok = strings.CutSuffix(name, ASCIISuffix)
+	return key, large, ok
 }
 
 // fetchOnce makes sure each photo is downloaded once at a time, and at most maxDownloads
@@ -504,7 +594,8 @@ func save(img image.Image, path string, quality int) error {
 }
 
 // Prune deletes cached photos whose key Lookup no longer knows, i.e. photos of dishes that
-// are no longer on any menu, large photos of an earlier size (see LargeSuffix), and temporary
+// are no longer on any menu, large photos of an earlier size (see LargeSuffix), photos drawn
+// as ASCII art of an earlier kind (see ASCIISuffix), and temporary
 // files left behind by a crash. It also counts the photos left, for Status.
 func (h *Handler) Prune() (removed int, err error) {
 	entries, err := os.ReadDir(h.Dir)
@@ -525,8 +616,13 @@ func (h *Handler) Prune() (removed int, err error) {
 			// Markers of earlier versions, which also turned away small real photos: removed,
 			// so those photos are tried again.
 			stale = true
+		} else if base, _, _ := strings.Cut(name, "."); strings.HasSuffix(name, ".png") {
+			// Drawn as ASCII art: kept as long as its photo, unless drawn by an earlier
+			// ASCIISuffix.
+			key, _, ok := asciiKey(base)
+			_, known := h.Lookup(key)
+			stale = !ok || !known
 		} else {
-			base, _, _ := strings.Cut(name, ".")
 			key, large := largeKey(base)
 			_, known := h.Lookup(key)
 			stale = !known || large && base != key+LargeSuffix

@@ -617,3 +617,108 @@ func TestStripPNG(t *testing.T) {
 		}
 	}
 }
+
+func TestASCII(t *testing.T) {
+	source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = jpeg.Encode(w, image.NewRGBA(image.Rect(0, 0, 1200, 800)), nil)
+	}))
+	defer source.Close()
+	// Stands in for the real drawing: a PNG as wide as the photo it was drawn from.
+	var drawn atomic.Int32
+	draw := func(src, dst string, large bool) error {
+		drawn.Add(1)
+		f, err := os.Open(src)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		img, err := jpeg.Decode(f)
+		if err != nil {
+			return err
+		}
+		out, err := os.Create(dst)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		return png.Encode(out, image.NewRGBA(image.Rect(0, 0, img.Bounds().Dx(), 10)))
+	}
+	h := &Handler{Dir: t.TempDir(), HTTP: source.Client(), Allowed: []string{source.URL + "/"},
+		Lookup: func(key string) (string, bool) { return source.URL + "/photo", key == "aa11" }}
+	mux := http.NewServeMux()
+	mux.Handle("GET /photos/{file}", h)
+	get := func(path string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		return rec
+	}
+
+	// Without a way to draw them, there are none: the page shows the photos instead.
+	if rec := get("/photos/aa11" + ASCIISuffix + ".png"); rec.Code != http.StatusNotFound {
+		t.Errorf("without ASCII: status %d, want 404", rec.Code)
+	}
+
+	h.ASCII = draw
+	for _, c := range []struct {
+		file  string
+		width int
+	}{
+		{"aa11" + ASCIISuffix + ".png", Size},
+		{"aa11" + ASCIISuffix + "-large.png", LargeWidth},
+	} {
+		for range 2 { // drawn once, then served from the saved file
+			rec := get("/photos/" + c.file)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s: status %d", c.file, rec.Code)
+			}
+			img, err := png.Decode(bytes.NewReader(rec.Body.Bytes()))
+			if err != nil {
+				t.Fatalf("%s: %v", c.file, err)
+			}
+			if img.Bounds().Dx() != c.width {
+				t.Errorf("%s drawn from a photo %d wide, want %d", c.file, img.Bounds().Dx(), c.width)
+			}
+		}
+	}
+	if n := drawn.Load(); n != 2 {
+		t.Errorf("drawn %d times, want 2", n)
+	}
+	for _, file := range []string{"bb22" + ASCIISuffix + ".png", "aa11-ascii0.png", "aa11" + ASCIISuffix + "-small.png", "AA11" + ASCIISuffix + ".png"} {
+		if rec := get("/photos/" + file); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", file, rec.Code)
+		}
+	}
+
+	// A failed drawing leaves nothing behind, and is tried again on the next request.
+	h.ASCII = func(src, dst string, large bool) error {
+		_ = os.WriteFile(dst, []byte("half"), 0o644)
+		return os.ErrInvalid
+	}
+	_ = os.Remove(filepath.Join(h.Dir, "aa11"+ASCIISuffix+".png"))
+	if rec := get("/photos/aa11" + ASCIISuffix + ".png"); rec.Code != http.StatusBadGateway {
+		t.Errorf("failed drawing: status %d, want 502", rec.Code)
+	}
+	entries, _ := os.ReadDir(h.Dir)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ASCIISuffix+".png") {
+			t.Errorf("failed drawing left %s", e.Name())
+		}
+	}
+
+	// Pruning keeps the drawings of photos on the menus, of the current kind only.
+	for _, name := range []string{"aa11-ascii0.png", "cc33" + ASCIISuffix + ".png"} {
+		_ = os.WriteFile(filepath.Join(h.Dir, name), nil, 0o644)
+	}
+	if _, err := h.Prune(); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]bool{
+		"aa11" + ASCIISuffix + "-large.png": true,
+		"aa11-ascii0.png":                   false,
+		"cc33" + ASCIISuffix + ".png":       false,
+	} {
+		if _, err := os.Stat(filepath.Join(h.Dir, name)); (err == nil) != want {
+			t.Errorf("after pruning, %s there: %v, want %v", name, err == nil, want)
+		}
+	}
+}

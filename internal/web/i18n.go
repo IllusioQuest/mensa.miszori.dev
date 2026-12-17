@@ -197,6 +197,44 @@ var texts = map[string]map[string]string{
 }
 
 // translate returns the text for key in lang, formatted with args like fmt.Sprintf.
+// Modes are hidden variants of the page, which the visitor's browser switches on (see setMode in
+// app.js, and boot.js): "informatiker" is the only one. A mode changes some texts (modeTexts)
+// and shows the dish photos as ASCII art (see photos.ASCIISuffix). Like the language, it is
+// never sent to the server: every page carries the texts of every mode, and app.css shows those
+// of the mode in <html data-mode>.
+var modes = []string{"informatiker"}
+
+// modeTexts are the texts that differ in a mode, by mode, language and key. A text without an
+// entry here is the same in every mode; so is one in a language without an entry for it.
+var modeTexts = map[string]map[string]map[string]string{
+	"informatiker": {
+		"en": {},
+		"de": {},
+	},
+}
+
+// hasModeText reports whether any language has a text of key of its own in mode.
+func hasModeText(mode, key string) bool {
+	for _, lang := range []string{"en", "de"} {
+		if _, ok := modeTexts[mode][lang][key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// translateIn is translate in a mode: the mode's own text, where it has one.
+func translateIn(mode, lang, key string, args ...any) string {
+	s, ok := modeTexts[mode][lang][key]
+	if !ok {
+		return translate(lang, key, args...)
+	}
+	if len(args) > 0 {
+		return fmt.Sprintf(s, args...)
+	}
+	return s
+}
+
 func translate(lang, key string, args ...any) string {
 	s, ok := texts[lang][key]
 	if !ok {
