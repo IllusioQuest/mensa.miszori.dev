@@ -3,18 +3,16 @@ package ascii
 import (
 	"image"
 	"image/color"
+	"image/jpeg"
+	"image/png"
+	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/disintegration/imaging"
 
 	"mensaplan/internal/photos"
 )
 
 func TestDraw(t *testing.T) {
-	if err := Works(t.TempDir()); err != nil {
-		t.Skipf("can't draw in colour here (run with COLORTERM=truecolor): %v", err)
-	}
 	dir := t.TempDir()
 	// A photo as the photo handler saves them, red on the left and green on the right.
 	photo := func(name string, w, h int) string {
@@ -29,7 +27,12 @@ func TestDraw(t *testing.T) {
 			}
 		}
 		path := filepath.Join(dir, name)
-		if err := imaging.Save(img, path); err != nil {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := jpeg.Encode(f, img, nil); err != nil {
 			t.Fatal(err)
 		}
 		return path
@@ -48,7 +51,12 @@ func TestDraw(t *testing.T) {
 		if err := Draw(c.src, dst, c.large); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		art, err := imaging.Open(dst)
+		f, err := os.Open(dst)
+		if err != nil {
+			t.Fatal(err)
+		}
+		art, err := png.Decode(f)
+		f.Close()
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -627,8 +627,7 @@ func (h *Handler) Prune() (removed int, err error) {
 			_, known := h.Lookup(key)
 			stale = !known || large && base != key+LargeSuffix
 		}
-		// RemoveAll: what package ascii leaves behind after a crash is a folder.
-		if stale && os.RemoveAll(filepath.Join(h.Dir, name)) == nil {
+		if stale && os.Remove(filepath.Join(h.Dir, name)) == nil {
 			removed++
 			continue
 		}

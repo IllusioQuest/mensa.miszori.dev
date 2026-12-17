@@ -20,8 +20,6 @@ jobs:
       - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - run: go vet ./...
       - run: go test -race ./...
-        env:
-          COLORTERM: truecolor # else the test of internal/ascii is skipped, see there
       - run: docker build -t mensaplan .
 
   # The page's JavaScript, in headless Chrome (see test/browser). Chrome comes with the runner.

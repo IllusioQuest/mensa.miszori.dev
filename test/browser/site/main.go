@@ -115,12 +115,8 @@ func main() {
 		Dir: filepath.Join(dir, "photos"), Lookup: store.PhotoURL, HTTP: source.Client(),
 		Allowed: []string{source.URL + "/"}, Log: logger,
 	}
-	// The Informatiker mode's photos, as on the real site (helpers.mjs sets COLORTERM).
-	if err := ascii.Works(photoHandler.Dir); err != nil {
-		log.Printf("photos as ASCII art are off: %v", err)
-	} else {
-		photoHandler.ASCII = ascii.Draw
-	}
+	// The Informatiker mode's photos, as on the real site.
+	photoHandler.ASCII = ascii.Draw
 	site := &web.Server{
 		Catalog: cat, Store: store, Zone: zone, Log: logger, Release: "test",
 		Photos: photoHandler, StaleAfter: 6 * time.Hour,

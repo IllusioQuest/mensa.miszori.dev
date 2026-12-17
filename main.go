@@ -129,13 +129,8 @@ func run(log *slog.Logger, logs *monitor.LogRing, saved *monitor.LogFiles, dataD
 		Log:         log,
 		Count:       mon.CountPhoto,
 	}
-	// The photos of the hidden Informatiker mode, drawn as ASCII art. Without colour (see
-	// package ascii), the mode shows the photos themselves.
-	if err := ascii.Works(photoHandler.Dir); err != nil {
-		log.Warn("photos as ASCII art are off", "err", err)
-	} else {
-		photoHandler.ASCII = ascii.Draw
-	}
+	// The photos of the hidden Informatiker mode, drawn as ASCII art.
+	photoHandler.ASCII = ascii.Draw
 
 	// Menus are refreshed in the background; the site serves what the store has meanwhile.
 	refresher := &refresh.Refresher{
